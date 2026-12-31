@@ -22,6 +22,7 @@ import { getResultComponent } from "./components.ts";
 import {
   COLLAPSED_OUTPUT_LINES,
   errorResultLines,
+  expandKey,
   extractText,
   hasImage,
   outputLines,
@@ -38,6 +39,8 @@ import {
 const ARG_PREVIEW_CHARS = 160;
 const ARG_VALUE_PREVIEW_CHARS = 60;
 const SCRIPT_PREVIEW_LINES = 2;
+const NESTED_ARGS_PREVIEW_CHARS = 80;
+const CALL_PREVIEW_COUNT = 8;
 const SCRIPT_PREVIEW_CHARS = 160;
 const CODEMODE_HEADER = /^Script (completed|failed)\nWall time ([\d.]+) seconds\nOutput:\n/;
 
@@ -193,11 +196,127 @@ function callStatusGlyph(status: CodemodeCall["status"], theme: Theme): string {
   }
 }
 
-function formatNestedCall(call: CodemodeCall, theme: Theme): string {
-  const parts = [callStatusGlyph(call.status, theme), call.name];
-  if (call.args) parts.push(theme.fg("dim", call.args));
+/** Built-in tools use the same Claude Code labels as their dedicated renderers. */
+const NESTED_TOOL_LABELS: Record<string, string> = {
+  read: "Read",
+  bash: "Bash",
+  powershell: "PowerShell",
+  edit: "Update",
+  write: "Write",
+  grep: "Search",
+  find: "Search",
+  ls: "List",
+  codemode: "Codemode",
+};
+
+function nestedToolName(toolName: string): string {
+  return NESTED_TOOL_LABELS[toolName] ?? displayToolName(toolName);
+}
+
+function parseCallArgs(raw: string | undefined): unknown {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Compact nested-call arguments: a single string value shows as-is, otherwise `key: value`. */
+function formatNestedArgs(raw: string | undefined, expanded: boolean): string {
+  if (!raw) return "";
+  const parsed = parseCallArgs(raw);
+  let text: string;
+  if (parsed === undefined) {
+    text = raw.replace(/\s+/g, " ").trim();
+  } else if (typeof parsed === "string") {
+    text = parsed.replace(/\s+/g, " ").trim();
+  } else if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const entries = Object.entries(parsed as Record<string, unknown>).filter(
+      ([, value]) => value !== undefined,
+    );
+    if (entries.length === 1 && typeof entries[0]![1] === "string") {
+      text = (entries[0]![1] as string).replace(/\s+/g, " ").trim();
+    } else {
+      text = formatToolArgs(parsed, false);
+    }
+  } else {
+    text = formatToolArgs(parsed, false);
+  }
+  if (expanded || text.length <= NESTED_ARGS_PREVIEW_CHARS) return text;
+  return `${text.slice(0, NESTED_ARGS_PREVIEW_CHARS - 1)}…`;
+}
+
+/** Cents for larger amounts, two significant digits for the fractions of a cent. */
+function formatCost(cost: number): string {
+  return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
+}
+
+function formatNestedCall(call: CodemodeCall, theme: Theme, expanded: boolean): string[] {
+  const parts = [
+    callStatusGlyph(call.status, theme),
+    theme.bold(nestedToolName(call.name)),
+  ];
+  const args = formatNestedArgs(call.args, expanded);
+  if (args) parts.push(theme.fg("dim", args));
   if (call.durationMs !== undefined) parts.push(theme.fg("dim", formatDuration(call.durationMs)));
-  return parts.join(" ");
+  if (call.cost) parts.push(theme.fg("dim", formatCost(call.cost)));
+  const lines = [parts.join(" ")];
+  if (expanded && call.error) {
+    lines.push(...call.error.split("\n").map((line) => `  ${theme.fg("error", line)}`));
+  }
+  return lines;
+}
+
+/** Skill name when a nested `read` loads a `SKILL.md`, mirroring pi's read classification. */
+function skillNameForCall(call: CodemodeCall): string | undefined {
+  if (call.name !== "read") return undefined;
+  const parsed = parseCallArgs(call.args);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const args = parsed as { file_path?: unknown; path?: unknown };
+  const rawPath = str(args.file_path ?? args.path);
+  if (!rawPath) return undefined;
+  const parts = rawPath.split(/[\\/]/).filter(Boolean);
+  if (parts[parts.length - 1] !== "SKILL.md") return undefined;
+  return parts.length >= 2 ? parts[parts.length - 2]! : "SKILL.md";
+}
+
+/** `[skill] name` lines for skills loaded by the script, deduplicated in call order. */
+function skillLines(calls: CodemodeCall[], theme: Theme): string[] {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const call of calls) {
+    const name = skillNameForCall(call);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    lines.push(
+      theme.fg("customMessageLabel", "\x1b[1m[skill]\x1b[22m ") +
+        theme.fg("customMessageText", name),
+    );
+  }
+  return lines;
+}
+
+/**
+ * Nested call rows: all calls when expanded, the latest few when collapsed,
+ * with a dim hint for the earlier calls that were hidden.
+ */
+function nestedCallLines(
+  calls: CodemodeCall[],
+  options: RenderOptions,
+  theme: Theme,
+): string[] {
+  if (calls.length === 0) return [];
+  const shown = options.expanded ? calls : calls.slice(-CALL_PREVIEW_COUNT);
+  const hidden = calls.length - shown.length;
+  const lines: string[] = [];
+  if (hidden > 0) {
+    lines.push(theme.fg("dim", `… +${hidden} ${plural(hidden, "earlier call")} (${expandKey()} to expand)`));
+  }
+  for (const call of shown) {
+    lines.push(...formatNestedCall(call, theme, options.expanded));
+  }
+  return lines;
 }
 
 export const codemodeRenderers = {
@@ -231,7 +350,14 @@ export const codemodeRenderers = {
         calls.length > 0
           ? `Running… (${calls.length} ${plural(calls.length, "tool call")})`
           : "Running…";
-      component.setLines(runningResult(theme, label), gutter);
+      component.setLines(
+        [
+          ...runningResult(theme, label),
+          ...skillLines(calls, theme),
+          ...nestedCallLines(calls, options, theme),
+        ],
+        gutter,
+      );
       return component;
     }
 
@@ -257,10 +383,8 @@ export const codemodeRenderers = {
       summary.push(theme.fg("error", `${failedCalls} failed`));
     }
     lines.push(summary.join(" · "));
-
-    if (options.expanded && calls.length > 0) {
-      lines.push(...calls.map((call) => formatNestedCall(call, theme)));
-    }
+    lines.push(...skillLines(calls, theme));
+    lines.push(...nestedCallLines(calls, options, theme));
 
     if (body) {
       const styled = failed

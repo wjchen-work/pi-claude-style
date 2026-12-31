@@ -32,8 +32,9 @@
   （`Read 42 lines`、`Added 2 lines, removed 1 line`、
   `Wrote 10 lines to foo.ts`、`Found 3 files`、`(No output)`）、彩色 diff，
   折叠输出时以暗色 `… +N lines (ctrl+e to expand)` 提示展开。MCP 工具显示为
-  `server/tool`；`codemode` 显示脚本预览、嵌套工具调用与耗时摘要；通用工具以
-  `key: value` 摘要参数。其他扩展自带渲染器的工具保持其原有样式。
+  `server/tool`；`codemode` 显示脚本预览、嵌套工具调用（折叠时也列出最近几次调用，
+  嵌套 `read` 读取 `SKILL.md` 时像 pi 原生技能展示一样追加 `[skill] 名称` 行）
+  与耗时摘要；通用工具以 `key: value` 摘要参数。其他扩展自带渲染器的工具保持其原有样式。
 - **Claude Code 风格用户消息展示** —— 用户发送的消息前显示暗色 `❯ ` 指针；
   `ultrathink` 关键字逐字符以彩虹色高亮；超过 10,000 字符的长消息折叠为
   首尾预览并显示 `… +N lines …` 提示，与 Claude Code 的 `UserPromptMessage`

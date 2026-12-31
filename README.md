@@ -26,9 +26,10 @@ Claude Code style behaviors to pi.
   `Found 3 files`, `(No output)`), colored diffs, and dim
   `… +N lines (ctrl+e to expand)` hints for collapsed output. MCP tools are
   labeled `server/tool`, `codemode` shows the script preview, its nested tool
-  calls, and the timing summary, and generic tools show `key: value` argument
-  summaries. Tools from other extensions that draw themselves keep their own
-  renderers.
+  calls (the latest calls stay visible while collapsed, and a nested `read` of
+  a `SKILL.md` adds a `[skill] name` line like pi's own skill display), and
+  the timing summary, and generic tools show `key: value` argument summaries.
+  Tools from other extensions that draw themselves keep their own renderers.
 - **Claude Code style user messages** — user prompts are prefixed with a dim
   `❯ ` pointer, the `ultrathink` keyword is rainbow-highlighted character by
   character, and prompts longer than 10,000 characters collapse to a
