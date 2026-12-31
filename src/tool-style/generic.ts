@@ -31,6 +31,8 @@ import {
   resultGutter,
   runningResult,
   setCallLines,
+  skillNameFromArgs,
+  skillNameFromPath,
   splitNotice,
   str,
   styledBlock,
@@ -246,51 +248,46 @@ function formatCost(cost: number): string {
   return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
 }
 
+function nestedSkillName(call: CodemodeCall, parsed: unknown, cwd: string): string | undefined {
+  if (call.name !== "read") return undefined;
+  const direct = skillNameFromArgs(parsed, cwd);
+  if (direct) return direct;
+  if (!call.args) return undefined;
+  // codemode truncates `call.args` to 200 chars, so JSON.parse can fail even
+  // when the path itself is complete; recover it from the raw preview.
+  const match = /"(?:file_path|path)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(call.args);
+  if (!match) return undefined;
+  try {
+    return skillNameFromPath(JSON.parse(`"${match[1]}"`), cwd);
+  } catch {
+    return undefined;
+  }
+}
+
 function formatNestedCall(
   call: CodemodeCall,
   theme: Theme,
   expanded: boolean,
   parsed: unknown,
+  cwd: string,
 ): string[] {
-  const parts = [
-    callStatusGlyph(call.status, theme),
-    theme.bold(nestedToolName(call.name)),
-  ];
-  const args = formatNestedArgs(parsed, call.args, expanded);
-  if (args) parts.push(theme.fg("dim", args));
+  const skillName = nestedSkillName(call, parsed, cwd);
+  const title = skillName
+    ? `${theme.bold("Skill")}(${skillName})`
+    : theme.bold(nestedToolName(call.name));
+  const parts = [callStatusGlyph(call.status, theme), title];
+  if (!skillName) {
+    const args = formatNestedArgs(parsed, call.args, expanded);
+    if (args) parts.push(theme.fg("dim", args));
+  }
   if (call.durationMs !== undefined) parts.push(theme.fg("dim", formatDuration(call.durationMs)));
   if (call.cost) parts.push(theme.fg("dim", formatCost(call.cost)));
   const lines = [parts.join(" ")];
+  if (skillName && call.status === "ok") {
+    lines.push("  Successfully loaded skill");
+  }
   if (expanded && call.error) {
     lines.push(...call.error.split("\n").map((line) => `  ${theme.fg("error", line)}`));
-  }
-  return lines;
-}
-
-/** Skill name when a nested `read` loads a `SKILL.md`, mirroring pi's read classification. */
-function skillNameForCall(call: CodemodeCall, parsed: unknown): string | undefined {
-  if (call.name !== "read") return undefined;
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-  const args = parsed as { file_path?: unknown; path?: unknown };
-  const rawPath = str(args.file_path ?? args.path);
-  if (!rawPath) return undefined;
-  const parts = rawPath.split(/[\\/]/).filter(Boolean);
-  if (parts[parts.length - 1] !== "SKILL.md") return undefined;
-  return parts.length >= 2 ? parts[parts.length - 2]! : "SKILL.md";
-}
-
-/** `[skill] name` lines for skills loaded by the script, deduplicated in call order. */
-function skillLines(calls: CodemodeCall[], theme: Theme, parsedFor: (call: CodemodeCall) => unknown): string[] {
-  const seen = new Set<string>();
-  const lines: string[] = [];
-  for (const call of calls) {
-    const name = skillNameForCall(call, parsedFor(call));
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    lines.push(
-      theme.fg("customMessageLabel", "\x1b[1m[skill]\x1b[22m ") +
-        theme.fg("customMessageText", name),
-    );
   }
   return lines;
 }
@@ -304,6 +301,7 @@ function nestedCallLines(
   options: RenderOptions,
   theme: Theme,
   parsedFor: (call: CodemodeCall) => unknown,
+  cwd: string,
 ): string[] {
   if (calls.length === 0) return [];
   const shown = options.expanded ? calls : calls.slice(-CALL_PREVIEW_COUNT);
@@ -313,7 +311,7 @@ function nestedCallLines(
     lines.push(theme.fg("dim", `… +${hidden} ${plural(hidden, "earlier call")} (${expandKey()} to expand)`));
   }
   for (const call of shown) {
-    lines.push(...formatNestedCall(call, theme, options.expanded, parsedFor(call)));
+    lines.push(...formatNestedCall(call, theme, options.expanded, parsedFor(call), cwd));
   }
   return lines;
 }
@@ -360,8 +358,7 @@ export const codemodeRenderers = {
       component.setLines(
         [
           ...runningResult(theme, label),
-          ...skillLines(calls, theme, parsedFor),
-          ...nestedCallLines(calls, options, theme, parsedFor),
+          ...nestedCallLines(calls, options, theme, parsedFor, context.cwd),
         ],
         gutter,
       );
@@ -392,8 +389,7 @@ export const codemodeRenderers = {
       summary.push(theme.fg("error", `${failedCalls} failed`));
     }
     head.push(summary.join(" · "));
-    head.push(...skillLines(calls, theme, parsedFor));
-    head.push(...nestedCallLines(calls, options, theme, parsedFor));
+    head.push(...nestedCallLines(calls, options, theme, parsedFor, context.cwd));
 
     if (body) {
       const styleLine = failed

@@ -54,6 +54,7 @@ import {
   resultGutter,
   runningResult,
   setCallLines,
+  skillNameFromArgs,
   splitNotice,
   str,
   styledBlock,
@@ -86,6 +87,11 @@ const LIST_PREVIEW_LINES = 10;
 
 export function renderReadCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
   const args = (rawArgs ?? {}) as ReadArgs;
+  const skillName = skillNameFromArgs(args, context.cwd);
+  if (skillName) {
+    return setCallLines(context, theme, "Skill", skillName);
+  }
+
   const rawPath = str(args?.file_path ?? args?.path);
   let argsText = pathArg(rawPath, theme, context.cwd, "...");
   const offset = args?.offset;
@@ -110,8 +116,22 @@ export function renderReadResult(
 ): Component {
   const component = getResultComponent(context);
   const gutter = resultGutter(theme);
-  const pending = pendingOrError(component, result, options, theme, context, gutter, "Reading…");
+  const skillName = skillNameFromArgs(context.args, context.cwd);
+  const pending = pendingOrError(
+    component,
+    result,
+    options,
+    theme,
+    context,
+    gutter,
+    skillName ? "Initializing…" : "Reading…",
+  );
   if (pending) return pending;
+
+  if (skillName) {
+    component.setLines(["Successfully loaded skill"], gutter);
+    return component;
+  }
 
   const details = result.details as ReadDetails | undefined;
   const output = extractTextCached(result, context);

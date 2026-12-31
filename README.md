@@ -24,12 +24,15 @@ Claude Code style behaviors to pi.
   `  ⎿  ` block with Claude Code style summaries (`Read 42 lines`,
   `Added 2 lines, removed 1 line`, `Wrote 10 lines to foo.ts`,
   `Found 3 files`, `(No output)`), colored diffs, and dim
-  `… +N lines (ctrl+e to expand)` hints for collapsed output. MCP tools are
-  labeled `server/tool`, `codemode` shows the script preview, its nested tool
-  calls (the latest calls stay visible while collapsed, and a nested `read` of
-  a `SKILL.md` adds a `[skill] name` line like pi's own skill display), and
-  the timing summary, and generic tools show `key: value` argument summaries.
-  Tools from other extensions that draw themselves keep their own renderers.
+  `… +N lines (ctrl+e to expand)` hints for collapsed output. Reading a
+  `SKILL.md` renders like Claude Code's Skill tool: `● Skill(name)` with
+  `  ⎿  Successfully loaded skill` (or `Initializing…` while running). MCP
+  tools are labeled `server/tool`, `codemode` shows the script preview, its
+  nested tool calls (the latest calls stay visible while collapsed, and a
+  nested `read` of a `SKILL.md` renders as `Skill(name)` with
+  `Successfully loaded skill`), and the timing summary, and generic tools show
+  `key: value` argument summaries. Tools from other extensions that draw
+  themselves keep their own renderers.
 - **Claude Code style user messages** — user prompts are prefixed with a dim
   `❯ ` pointer, the `ultrathink` keyword is rainbow-highlighted character by
   character, and prompts longer than 10,000 characters collapse to a
