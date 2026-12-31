@@ -12,6 +12,14 @@ Claude Code style behaviors to pi.
   `∴ Thinking (<key> to expand)` using pi's current toggle keybinding.
   Visibility remains controlled by pi's built-in `hideThinkingBlock`
   setting (`Ctrl+T`).
+- **Claude Code style tool display** — built-in tools (`read`, `bash`,
+  `powershell`, `edit`, `write`, `grep`, `find`, `ls`) render without pi's
+  background-colored shell. Tool calls show a `●` bullet colored by state
+  (dim while running, green on success, red on error) followed by
+  `● Tool(args)`; results render as a `  ⎿  ` block with Claude Code style
+  summaries (`Read 42 lines`, `Added 2 lines, removed 1 line`,
+  `Wrote 10 lines to foo.ts`, `Found 3 files`, `(No output)`), colored diffs,
+  and dim `… +N lines (ctrl+e to expand)` hints for collapsed output.
 
 ## Install
 
@@ -70,6 +78,8 @@ npm run lint:fix   # eslint . --fix
 .
 ├── index.ts          # extension entry point (registerTool / registerCommand / pi.on)
 └── src/              # feature implementation (add as needed)
+    ├── thinking.ts   # Claude Code style thinking display
+    └── tool-style/   # Claude Code style tool call/result rendering
 ```
 
 ## License

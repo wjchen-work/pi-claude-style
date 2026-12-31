@@ -22,6 +22,13 @@
 - **Claude Code 风格思考内容展示** —— 展开时显示 `∴ Thinking…` 标题，内容缩进两格；
   隐藏时显示 `∴ Thinking（当前快捷键 to expand）`。显隐仍由 pi 自带的
   `hideThinkingBlock` 配置（`Ctrl+T`）控制。
+- **Claude Code 风格工具展示** —— 内置工具（`read`、`bash`、`powershell`、
+  `edit`、`write`、`grep`、`find`、`ls`）不再使用 pi 用背景色标识成功/失败的外壳。
+  工具调用显示 `●` 圆点（执行中为暗色、成功为绿色、失败为红色）加
+  `● Tool(args)`；结果使用 `  ⎿  ` 前缀，并复刻 Claude Code 的摘要文案
+  （`Read 42 lines`、`Added 2 lines, removed 1 line`、
+  `Wrote 10 lines to foo.ts`、`Found 3 files`、`(No output)`）、彩色 diff，
+  折叠输出时以暗色 `… +N lines (ctrl+e to expand)` 提示展开。
 
 ## 📦 安装
 
@@ -81,6 +88,8 @@ npm run lint:fix   # eslint . --fix
 .
 ├── index.ts          # 扩展入口（registerTool / registerCommand / pi.on）
 └── src/              # 功能实现（按需添加）
+    ├── thinking.ts   # Claude Code 风格思考内容展示
+    └── tool-style/   # Claude Code 风格工具调用/结果渲染
 ```
 
 ---

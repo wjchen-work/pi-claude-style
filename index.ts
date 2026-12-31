@@ -14,7 +14,9 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerThinkingDisplay } from "./src/thinking.ts";
+import { registerToolStyle } from "./src/tool-style/index.ts";
 
 export default function claudeStyleExtension(pi: ExtensionAPI) {
   registerThinkingDisplay(pi);
+  registerToolStyle(pi);
 }
