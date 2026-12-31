@@ -2,23 +2,22 @@
  * Claude Code style thinking display.
  *
  * Replicates the thinking-block presentation from Claude Code
- * (`AssistantThinkingMessage.tsx`):
+ * (`AssistantThinkingMessage.tsx` / `Messages.tsx` / `REPL.tsx`):
  *
- * - Collapsed (thinking hidden): `∴ Thinking (ctrl+t to expand)`
- * - Expanded (thinking visible): `∴ Thinking…` header followed by the
- *   thinking Markdown, indented by two spaces.
- * - Thinking content is shown only while it is being streamed; as soon as
- *   the thinking block ends it is hidden entirely, mirroring Claude Code's
- *   transcript-mode `hideInTranscript` behavior.
- *
- * Visibility itself stays under pi's built-in `hideThinkingBlock` setting
- * (`Ctrl+T` / `/settings`): when hidden, pi renders only the label (which we
- * customize via `ctx.ui.setHiddenThinkingLabel`); when visible, pi renders
- * the thinking Markdown (decorated by the shared transformer in
- * `markdown.ts`, since pi allows one transformer per extension).
+ * - Only the latest thinking run is shown; earlier runs stay hidden.
+ * - Expanded thinking shows a `∴ Thinking…` header followed by the thinking
+ *   Markdown, indented by two spaces. Long thinking chains roll to the last
+ *   five non-empty lines.
+ * - Once the assistant message containing the thinking run ends, the block
+ *   stays visible for 30 seconds, then hides.
+ * - The same rules apply whether pi's `hideThinkingBlock` setting is on or
+ *   off: `AssistantMessageComponent` is wrapped so thinking Markdown always
+ *   goes through this extension's transformer instead of pi's shared hidden
+ *   label.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import * as piCodingAgent from "@earendil-works/pi-coding-agent";
 import { keyText } from "@earendil-works/pi-coding-agent";
 
 /** Base label used by Claude Code's `AssistantThinkingMessage`. */
@@ -29,6 +28,12 @@ export const THINKING_HEADER = `${THINKING_LABEL}…`;
 
 /** Claude Code indents thinking content two columns under the header. */
 const THINKING_INDENT = "  ";
+
+/** Keep finished thinking on screen for 30 seconds, like Claude Code. */
+const THINKING_LINGER_MS = 30_000;
+
+/** Rolling thinking preview shows only the last five lines. */
+const MAX_THINKING_LINES = 5;
 
 /** pi's default binding for `app.thinking.toggle`, used if it cannot be read. */
 const FALLBACK_TOGGLE_KEY = "ctrl+t";
@@ -111,12 +116,34 @@ function getLastThinkingRun(content: readonly unknown[]): ThinkingRun | null {
   return null;
 }
 
+/** Whether a newly started thinking block begins a separate run. */
+function startsNewThinkingRun(content: readonly unknown[]): boolean {
+  const last = content.length - 1;
+  if (last < 0 || !isThinkingPart(content[last])) {
+    return true;
+  }
+  return last === 0 || !isThinkingPart(content[last - 1]);
+}
+
 /**
  * Thinking run currently on screen. pi's transformer API only receives the
- * Markdown text, so we track the streaming run ourselves and match rendered
+ * Markdown text, so we track the latest run ourselves and match rendered
  * Markdown against it: everything else is hidden.
  */
 let visibleThinkingMarkdown: string | null = null;
+
+/** Timer that hides the finished thinking run after the 30 second linger. */
+let hideTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Latest extension context, used to refresh components from the timer. */
+let latestContext: ExtensionContext | null = null;
+
+function clearHideTimer(): void {
+  if (hideTimer !== null) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+  }
+}
 
 /**
  * Force pi to re-run the Markdown transformer for already rendered assistant
@@ -133,24 +160,46 @@ function refreshAssistantMessages(ctx: ExtensionContext): void {
   }
 }
 
-/** Show the streaming thinking run of a live assistant message. */
-function observeAssistantContent(content: readonly unknown[]): void {
-  const run = getLastThinkingRun(content);
-  if (run) {
-    visibleThinkingMarkdown = run.markdown;
-  }
-}
-
-/** Hide the thinking run on screen as soon as it ends. */
-function hideVisibleThinking(ctx: ExtensionContext): void {
+/** Hide the visible thinking run immediately. */
+function hideVisibleThinking(ctx: ExtensionContext | null): void {
+  clearHideTimer();
   if (visibleThinkingMarkdown === null) {
     return;
   }
   visibleThinkingMarkdown = null;
-  refreshAssistantMessages(ctx);
+  if (ctx) {
+    refreshAssistantMessages(ctx);
+  }
 }
 
-/** Whether a rendered thinking run is the streaming one and should stay visible. */
+/** Start the 30 second hide timer for the finished thinking run. */
+function scheduleHide(ctx: ExtensionContext): void {
+  latestContext = ctx;
+  clearHideTimer();
+  hideTimer = setTimeout(() => {
+    hideTimer = null;
+    if (visibleThinkingMarkdown === null) {
+      return;
+    }
+    visibleThinkingMarkdown = null;
+    const target = latestContext ?? ctx;
+    refreshAssistantMessages(target);
+  }, THINKING_LINGER_MS);
+}
+
+/** Track the latest thinking run of the live assistant message. */
+function observeAssistantContent(content: readonly unknown[]): void {
+  const run = getLastThinkingRun(content);
+  if (!run) {
+    return;
+  }
+  if (run.markdown !== visibleThinkingMarkdown) {
+    clearHideTimer();
+    visibleThinkingMarkdown = run.markdown;
+  }
+}
+
+/** Whether a rendered thinking run is the latest one and should stay visible. */
 function isVisibleThinkingMarkdown(markdown: string): boolean {
   if (visibleThinkingMarkdown === null) {
     return false;
@@ -159,10 +208,9 @@ function isVisibleThinkingMarkdown(markdown: string): boolean {
 }
 
 /**
- * Add Claude Code's expanded thinking header and indentation to the
- * thinking run that is still streaming; finished runs are hidden entirely.
- * Idempotent: pi may call the transformer on every render with the original
- * Markdown, but never double-prefix if it already ran.
+ * Add Claude Code's expanded thinking header and indentation to the latest
+ * thinking run, showing only its last five non-empty lines; all other runs
+ * are hidden entirely.
  */
 let cachedInput: string | null = null;
 let cachedVisible: string | null = null;
@@ -180,12 +228,17 @@ export function formatThinkingMarkdown(markdown: string): string {
   return output;
 }
 
+/** Trailing non-empty lines of the thinking run, capped at the preview size. */
+function tailLines(markdown: string): string[] {
+  const lines = markdown
+    .split("\n")
+    .map((line) => line.replace(/\s+$/, ""))
+    .filter((line) => line.trim().length > 0);
+  return lines.slice(-MAX_THINKING_LINES);
+}
+
 function renderThinkingMarkdown(markdown: string): string {
   if (!markdown.trim()) {
-    return markdown;
-  }
-
-  if (markdown.startsWith(THINKING_HEADER)) {
     return markdown;
   }
 
@@ -193,10 +246,12 @@ function renderThinkingMarkdown(markdown: string): string {
     return "";
   }
 
-  const indented = markdown
-    .split("\n")
-    .map((line) => (line.length > 0 ? `${THINKING_INDENT}${line}` : line))
-    .join("\n");
+  const lines = tailLines(markdown);
+  if (lines.length === 0) {
+    return "";
+  }
+
+  const indented = lines.map((line) => `${THINKING_INDENT}${line}`).join("\n");
 
   return `${THINKING_HEADER}\n\n${indented}`;
 }
@@ -205,36 +260,97 @@ function applyHiddenThinkingLabel(ctx: ExtensionContext): void {
   ctx.ui.setHiddenThinkingLabel(getHiddenThinkingLabel());
 }
 
+/**
+ * pi renders hidden thinking blocks as one shared label and skips the
+ * Markdown transformer when `hideThinkingBlock` is enabled. Force the
+ * Markdown path while updating content so this extension controls thinking
+ * visibility for both settings.
+ */
+interface ThinkingMessageComponent {
+  hideThinkingBlock?: boolean;
+  updateContent?: (message: unknown, isStreaming?: boolean) => void;
+}
+
+let thinkingComponentPatched = false;
+
+function ensureThinkingComponentUsesTransformer(): void {
+  if (thinkingComponentPatched) {
+    return;
+  }
+  const ctor = (piCodingAgent as { AssistantMessageComponent?: unknown }).AssistantMessageComponent as
+    | { prototype?: ThinkingMessageComponent }
+    | undefined;
+  const proto = ctor?.prototype;
+  const original = proto?.updateContent;
+  if (!proto || typeof original !== "function") {
+    return;
+  }
+
+  proto.updateContent = function patchedUpdateContent(
+    this: ThinkingMessageComponent,
+    message: unknown,
+    isStreaming?: boolean,
+  ): void {
+    const hidden = this.hideThinkingBlock;
+    if (hidden) {
+      this.hideThinkingBlock = false;
+    }
+    try {
+      original.call(this, message, isStreaming);
+    } finally {
+      this.hideThinkingBlock = hidden;
+    }
+  };
+  thinkingComponentPatched = true;
+}
+
 export function registerThinkingDisplay(pi: ExtensionAPI): void {
+  ensureThinkingComponentUsesTransformer();
+
   pi.on("session_start", async (_event, ctx) => {
+    latestContext = ctx;
+    hideVisibleThinking(ctx);
     applyHiddenThinkingLabel(ctx);
-    visibleThinkingMarkdown = null;
   });
 
-  pi.on("session_tree", async () => {
-    visibleThinkingMarkdown = null;
+  pi.on("session_tree", async (_event, ctx) => {
+    latestContext = ctx;
+    hideVisibleThinking(ctx);
   });
 
-  pi.on("session_compact", async () => {
-    visibleThinkingMarkdown = null;
+  pi.on("session_compact", async (_event, ctx) => {
+    latestContext = ctx;
+    hideVisibleThinking(ctx);
   });
 
   pi.on("message_update", (event, ctx) => {
     if (event.message.role !== "assistant") {
       return;
     }
+    latestContext = ctx;
 
     const update = event.assistantMessageEvent;
-    if (update.type === "thinking_start" || update.type === "thinking_delta") {
+    if (update.type === "thinking_start") {
+      if (startsNewThinkingRun(event.message.content)) {
+        hideVisibleThinking(ctx);
+      }
+    } else if (update.type === "thinking_delta") {
       observeAssistantContent(event.message.content);
     } else if (update.type === "thinking_end") {
-      hideVisibleThinking(ctx);
+      observeAssistantContent(event.message.content);
     }
   });
 
   pi.on("message_end", (event, ctx) => {
-    if (event.message.role === "assistant") {
-      hideVisibleThinking(ctx);
+    if (event.message.role !== "assistant") {
+      return;
     }
+    latestContext = ctx;
+    const run = getLastThinkingRun(event.message.content);
+    if (!run) {
+      return;
+    }
+    visibleThinkingMarkdown = run.markdown;
+    scheduleHide(ctx);
   });
 }

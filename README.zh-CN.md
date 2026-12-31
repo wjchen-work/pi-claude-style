@@ -19,11 +19,10 @@
 
 ## 功能
 
-- **Claude Code 风格思考内容展示** —— 展开时显示 `∴ Thinking…` 标题，内容缩进两格；
-  隐藏时显示 `∴ Thinking（当前快捷键 to expand）`。思考内容只在流式输出时显示，
-  思考块结束后立即隐藏（对应 Claude Code transcript 模式的
-  `hideInTranscript` 行为）。显隐仍由 pi 自带的
-  `hideThinkingBlock` 配置（`Ctrl+T`）控制。
+- **Claude Code 风格思考内容展示** —— 只显示最后一次思考：`∴ Thinking…` 标题下
+  缩进两格展示思考内容，并滚动保留最后 5 行，避免长思考链撑满屏幕；助手消息结束后
+  再保留 30 秒后隐藏。无论 pi 的 `hideThinkingBlock` 配置（`Ctrl+T`）开启还是关闭，
+  均按此规则显示。
 - **Claude Code 风格工具展示** —— 所有工具都不再使用 pi 用背景色标识成功/失败的外壳：
   内置工具（`read`、`bash`、`powershell`、`edit`、`write`、`grep`、`find`、`ls`）、
   `codemode`、MCP 工具、pi 的工具搜索与 MCP 资源工具，以及其他没有自定义渲染的工具。

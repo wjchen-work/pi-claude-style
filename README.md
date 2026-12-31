@@ -7,14 +7,12 @@ Claude Code style behaviors to pi.
 
 ## Features
 
-- **Claude Code style thinking display** — expanded thinking blocks show a
-  `∴ Thinking…` header with indented content; hidden blocks show
-  `∴ Thinking (<key> to expand)` using pi's current toggle keybinding.
-  Thinking content is shown only while it is being streamed and disappears
-  as soon as the thinking block ends, mirroring Claude Code's transcript-mode
-  `hideInTranscript` behavior.
-  Visibility remains controlled by pi's built-in `hideThinkingBlock`
-  setting (`Ctrl+T`).
+- **Claude Code style thinking display** — only the latest thinking run is
+  shown; it renders a `∴ Thinking…` header with the content indented by two
+  spaces, rolling to the last five lines so long thinking chains stay compact.
+  After the assistant message ends the thinking block lingers for 30 seconds,
+  then hides. These rules apply whether pi's `hideThinkingBlock` setting
+  (`Ctrl+T`) is on or off.
 - **Claude Code style tool display** — every tool row renders without pi's
   background-colored shell: built-in tools (`read`, `bash`, `powershell`,
   `edit`, `write`, `grep`, `find`, `ls`), `codemode`, MCP tools, pi's tool
