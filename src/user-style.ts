@@ -22,6 +22,18 @@ import type { ExtensionAPI, ExtensionContext, Theme, ThemeColor } from "@earendi
 /** Pointer glyph Claude Code puts in front of every user prompt (`figures.pointer`). */
 const PROMPT_POINTER = "❯";
 
+/**
+ * First lines that pi's Markdown lexer parses as a block construct. A text
+ * prefix on the same line turns them into a paragraph, which renders the same
+ * syntax differently on line 1 than on later lines and desyncs paired
+ * constructs (a fence's closing marker becomes a new opener).
+ */
+const BLOCK_START =
+  /^ {0,3}(?:`{3,}|~{3,}|#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|\d{1,9}[.)](?:\s|$)|([-*_])(?: *\1){2,} *$|\||\$\$|\\\[|<[A-Za-z!/?]|\[[^\]]+\]:)/;
+
+/** Underline-only first lines: a paragraph directly above them becomes a setext heading. */
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+) *$/;
+
 /** Hard cap on displayed prompt text, matching `UserPromptMessage`. */
 const MAX_DISPLAY_CHARS = 10_000;
 const TRUNCATE_HEAD_CHARS = 2_500;
@@ -78,6 +90,40 @@ function fgAnsi(color: ThemeColor): string {
 /** Re-enter the user message text color after an inline highlight. */
 function restoreTextAnsi(): string {
   return fgAnsi("userMessageText") || FG_RESET;
+}
+
+/**
+ * Dim `❯ ` pointer followed by re-entering the prompt's text color.
+ *
+ * Uses `theme.fg()` rather than `getFgAnsi("dim")` so faint tokens close their
+ * SGR 2 with `\x1b[22m`; a bare foreground sequence would leave the whole
+ * prompt faint on themes that render `dim` as a faint token.
+ */
+function pointerAnsi(): string {
+  let pointer: string;
+  try {
+    pointer = currentTheme ? currentTheme.fg("dim", `${PROMPT_POINTER} `) : `${PROMPT_POINTER} `;
+  } catch {
+    pointer = `${PROMPT_POINTER} `;
+  }
+  return pointer + fgAnsi("userMessageText");
+}
+
+/**
+ * Prefix the prompt with the pointer, keeping it inline unless the first line
+ * starts a Markdown block construct; then the pointer gets its own line so the
+ * block still parses.
+ */
+function promptPrefix(markdown: string): string {
+  const pointer = pointerAnsi();
+  const firstLine = markdown.split("\n", 1)[0] ?? "";
+  if (!BLOCK_START.test(firstLine)) {
+    return pointer;
+  }
+
+  // `---` right after the pointer paragraph would turn it into a setext
+  // heading, so leave a blank line above those underline-only lines.
+  return SETEXT_UNDERLINE.test(firstLine) ? `${pointer}\n\n` : `${pointer}\n`;
 }
 
 function countNewlinesFrom(text: string, start: number): number {
@@ -141,8 +187,7 @@ export function formatUserMarkdown(markdown: string): string {
     return markdown;
   }
 
-  const pointer = `${fgAnsi("dim")}${PROMPT_POINTER} ${fgAnsi("userMessageText")}`;
-  return pointer + highlightUltrathink(truncatePrompt(markdown));
+  return promptPrefix(markdown) + highlightUltrathink(truncatePrompt(markdown));
 }
 
 export function registerUserMessageStyle(pi: ExtensionAPI): void {
