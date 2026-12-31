@@ -21,10 +21,11 @@ import type {
 import { getResultComponent } from "./components.ts";
 import {
   COLLAPSED_OUTPUT_LINES,
-  errorResultLines,
   expandKey,
-  extractText,
+  extractTextCached,
   hasImage,
+  memoBy,
+  pendingOrError,
   plural,
   previewRawLines,
   resultGutter,
@@ -32,6 +33,7 @@ import {
   setCallLines,
   splitNotice,
   str,
+  truncatePreview,
   warningLine,
 } from "./format.ts";
 
@@ -110,7 +112,10 @@ export function formatToolArgs(args: unknown, expanded: boolean): string {
 export function createGenericRenderers(displayName: string) {
   return {
     renderCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
-      return setCallLines(context, theme, displayName, formatToolArgs(rawArgs, context.expanded));
+      const argsText = memoBy(context.state, "genericCallArgs", [rawArgs, context.expanded], () =>
+        formatToolArgs(rawArgs, context.expanded),
+      );
+      return setCallLines(context, theme, displayName, argsText);
     },
 
     renderResult(
@@ -121,18 +126,11 @@ export function createGenericRenderers(displayName: string) {
     ): Component {
       const component = getResultComponent(context);
       const gutter = resultGutter(theme);
-
-      if (options.isPartial) {
-        component.setLines(runningResult(theme), gutter);
-        return component;
-      }
-      if (context.isError) {
-        component.setLines(errorResultLines(result, options, theme), gutter);
-        return component;
-      }
+      const pending = pendingOrError(component, result, options, theme, context, gutter);
+      if (pending) return pending;
 
       const details = result.details as GenericDetails | undefined;
-      const { body, notice } = splitNotice(extractText(result).trim());
+      const { body, notice } = splitNotice(extractTextCached(result, context).trim());
       const lines: string[] = [];
 
       if (body) {
@@ -169,20 +167,7 @@ export function createGenericRenderers(displayName: string) {
 // =========================================================================
 
 function formatScript(code: string, expanded: boolean): string {
-  if (expanded) return code;
-  const lines = code.split("\n");
-  const needsLineTruncation = lines.length > SCRIPT_PREVIEW_LINES;
-  const needsCharTruncation = code.length > SCRIPT_PREVIEW_CHARS;
-  if (!needsLineTruncation && !needsCharTruncation) return code;
-
-  let truncated = code;
-  if (needsLineTruncation) {
-    truncated = lines.slice(0, SCRIPT_PREVIEW_LINES).join("\n");
-  }
-  if (truncated.length > SCRIPT_PREVIEW_CHARS) {
-    truncated = truncated.slice(0, SCRIPT_PREVIEW_CHARS);
-  }
-  return `${truncated.trim()}…`;
+  return truncatePreview(code, SCRIPT_PREVIEW_LINES, SCRIPT_PREVIEW_CHARS, expanded);
 }
 
 function formatDuration(ms: number): string {
@@ -229,9 +214,8 @@ function parseCallArgs(raw: string | undefined): unknown {
 }
 
 /** Compact nested-call arguments: a single string value shows as-is, otherwise `key: value`. */
-function formatNestedArgs(raw: string | undefined, expanded: boolean): string {
+function formatNestedArgs(parsed: unknown, raw: string | undefined, expanded: boolean): string {
   if (!raw) return "";
-  const parsed = parseCallArgs(raw);
   let text: string;
   if (parsed === undefined) {
     text = raw.replace(/\s+/g, " ").trim();
@@ -258,12 +242,17 @@ function formatCost(cost: number): string {
   return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
 }
 
-function formatNestedCall(call: CodemodeCall, theme: Theme, expanded: boolean): string[] {
+function formatNestedCall(
+  call: CodemodeCall,
+  theme: Theme,
+  expanded: boolean,
+  parsed: unknown,
+): string[] {
   const parts = [
     callStatusGlyph(call.status, theme),
     theme.bold(nestedToolName(call.name)),
   ];
-  const args = formatNestedArgs(call.args, expanded);
+  const args = formatNestedArgs(parsed, call.args, expanded);
   if (args) parts.push(theme.fg("dim", args));
   if (call.durationMs !== undefined) parts.push(theme.fg("dim", formatDuration(call.durationMs)));
   if (call.cost) parts.push(theme.fg("dim", formatCost(call.cost)));
@@ -275,9 +264,8 @@ function formatNestedCall(call: CodemodeCall, theme: Theme, expanded: boolean): 
 }
 
 /** Skill name when a nested `read` loads a `SKILL.md`, mirroring pi's read classification. */
-function skillNameForCall(call: CodemodeCall): string | undefined {
+function skillNameForCall(call: CodemodeCall, parsed: unknown): string | undefined {
   if (call.name !== "read") return undefined;
-  const parsed = parseCallArgs(call.args);
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
   const args = parsed as { file_path?: unknown; path?: unknown };
   const rawPath = str(args.file_path ?? args.path);
@@ -288,11 +276,11 @@ function skillNameForCall(call: CodemodeCall): string | undefined {
 }
 
 /** `[skill] name` lines for skills loaded by the script, deduplicated in call order. */
-function skillLines(calls: CodemodeCall[], theme: Theme): string[] {
+function skillLines(calls: CodemodeCall[], theme: Theme, parsedFor: (call: CodemodeCall) => unknown): string[] {
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const call of calls) {
-    const name = skillNameForCall(call);
+    const name = skillNameForCall(call, parsedFor(call));
     if (!name || seen.has(name)) continue;
     seen.add(name);
     lines.push(
@@ -311,6 +299,7 @@ function nestedCallLines(
   calls: CodemodeCall[],
   options: RenderOptions,
   theme: Theme,
+  parsedFor: (call: CodemodeCall) => unknown,
 ): string[] {
   if (calls.length === 0) return [];
   const shown = options.expanded ? calls : calls.slice(-CALL_PREVIEW_COUNT);
@@ -320,7 +309,7 @@ function nestedCallLines(
     lines.push(theme.fg("dim", `… +${hidden} ${plural(hidden, "earlier call")} (${expandKey()} to expand)`));
   }
   for (const call of shown) {
-    lines.push(...formatNestedCall(call, theme, options.expanded));
+    lines.push(...formatNestedCall(call, theme, options.expanded, parsedFor(call)));
   }
   return lines;
 }
@@ -350,6 +339,14 @@ export const codemodeRenderers = {
     const gutter = resultGutter(theme);
     const details = result.details as CodemodeDetails | undefined;
     const calls = details?.calls ?? [];
+    // Parse each nested call's arguments once per render (used by skill and call rows).
+    const parsedArgs = new Map<CodemodeCall, unknown>();
+    const parsedFor = (call: CodemodeCall): unknown => {
+      if (parsedArgs.has(call)) return parsedArgs.get(call);
+      const parsed = parseCallArgs(call.args);
+      parsedArgs.set(call, parsed);
+      return parsed;
+    };
 
     if (options.isPartial) {
       const label =
@@ -359,15 +356,15 @@ export const codemodeRenderers = {
       component.setLines(
         [
           ...runningResult(theme, label),
-          ...skillLines(calls, theme),
-          ...nestedCallLines(calls, options, theme),
+          ...skillLines(calls, theme, parsedFor),
+          ...nestedCallLines(calls, options, theme, parsedFor),
         ],
         gutter,
       );
       return component;
     }
 
-    const raw = extractText(result);
+    const raw = extractTextCached(result, context);
     const header = CODEMODE_HEADER.exec(raw);
     const failed = header?.[1] === "failed" || context.isError;
     const wallTime = header?.[2];
@@ -389,8 +386,8 @@ export const codemodeRenderers = {
       summary.push(theme.fg("error", `${failedCalls} failed`));
     }
     lines.push(summary.join(" · "));
-    lines.push(...skillLines(calls, theme));
-    lines.push(...nestedCallLines(calls, options, theme));
+    lines.push(...skillLines(calls, theme, parsedFor));
+    lines.push(...nestedCallLines(calls, options, theme, parsedFor));
 
     if (body) {
       const styleLine = failed

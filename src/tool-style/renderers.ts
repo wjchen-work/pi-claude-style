@@ -41,12 +41,13 @@ import { getResultComponent } from "./components.ts";
 import {
   COLLAPSED_OUTPUT_LINES,
   displayPath,
-  errorResultLines,
-  extractText,
+  extractTextCached,
   hasImage,
   highlightContent,
   linkPath,
+  memoBy,
   pathArg,
+  pendingOrError,
   plural,
   previewLines,
   previewRawLines,
@@ -57,7 +58,9 @@ import {
   setCallLines,
   splitNotice,
   str,
+  themeKey,
   trimTrailingEmptyLines,
+  truncatePreview,
   warningLine,
 } from "./format.ts";
 
@@ -108,18 +111,11 @@ export function renderReadResult(
 ): Component {
   const component = getResultComponent(context);
   const gutter = resultGutter(theme);
-
-  if (options.isPartial) {
-    component.setLines(runningResult(theme, "Reading…"), gutter);
-    return component;
-  }
-  if (context.isError) {
-    component.setLines(errorResultLines(result, options, theme), gutter);
-    return component;
-  }
+  const pending = pendingOrError(component, result, options, theme, context, gutter, "Reading…");
+  if (pending) return pending;
 
   const details = result.details as ReadDetails | undefined;
-  const output = extractText(result);
+  const output = extractTextCached(result, context);
   const lines: string[] = [];
 
   if (hasImage(result)) {
@@ -135,7 +131,12 @@ export function renderReadResult(
     if (options.expanded && contentLines.length > 0) {
       const args = (context.args ?? {}) as ReadArgs;
       const rawPath = str(args?.file_path ?? args?.path);
-      const rendered = trimTrailingEmptyLines(highlightContent(output, rawPath, theme));
+      const rendered = memoBy(
+        context.state,
+        "readHighlight",
+        [output, rawPath, themeKey(theme)],
+        () => trimTrailingEmptyLines(highlightContent(output, rawPath, theme)),
+      );
       lines.push(...rendered);
     }
   }
@@ -157,23 +158,6 @@ export function renderReadResult(
 // Shell (bash / powershell)
 // =========================================================================
 
-function formatShellCommand(command: string, expanded: boolean): string {
-  if (expanded) return command;
-  const lines = command.split("\n");
-  const needsLineTruncation = lines.length > MAX_COMMAND_DISPLAY_LINES;
-  const needsCharTruncation = command.length > MAX_COMMAND_DISPLAY_CHARS;
-  if (!needsLineTruncation && !needsCharTruncation) return command;
-
-  let truncated = command;
-  if (needsLineTruncation) {
-    truncated = lines.slice(0, MAX_COMMAND_DISPLAY_LINES).join("\n");
-  }
-  if (truncated.length > MAX_COMMAND_DISPLAY_CHARS) {
-    truncated = truncated.slice(0, MAX_COMMAND_DISPLAY_CHARS);
-  }
-  return `${truncated.trim()}…`;
-}
-
 /** Shell renderers shared by bash and powershell (only the label differs). */
 export function createShellRenderers(toolName: string) {
   return {
@@ -186,7 +170,12 @@ export function createShellRenderers(toolName: string) {
       } else if (!command) {
         argsText = theme.fg("toolOutput", "...");
       } else {
-        argsText = formatShellCommand(command, context.expanded);
+        argsText = truncatePreview(
+          command,
+          MAX_COMMAND_DISPLAY_LINES,
+          MAX_COMMAND_DISPLAY_CHARS,
+          context.expanded,
+        );
       }
       return setCallLines(context, theme, toolName, argsText);
     },
@@ -199,7 +188,7 @@ export function createShellRenderers(toolName: string) {
     ): Component {
       const component = getResultComponent(context);
       const gutter = resultGutter(theme);
-      const output = extractText(result).trim();
+      const output = extractTextCached(result, context).trim();
 
       if (options.isPartial) {
         if (!output) {
@@ -211,10 +200,8 @@ export function createShellRenderers(toolName: string) {
         return component;
       }
 
-      if (context.isError) {
-        component.setLines(errorResultLines(result, options, theme), gutter);
-        return component;
-      }
+      const pending = pendingOrError(component, result, options, theme, context, gutter);
+      if (pending) return pending;
 
       const details = result.details as ShellDetails | undefined;
       const truncation = details?.truncation;
@@ -316,25 +303,23 @@ export const editRenderers = {
   ): Component {
     const component = getResultComponent(context);
     const gutter = resultGutter(theme);
-
-    if (options.isPartial) {
-      component.setLines(runningResult(theme, "Editing…"), gutter);
-      return component;
-    }
-    if (context.isError) {
-      component.setLines(errorResultLines(result, options, theme), gutter);
-      return component;
-    }
+    const pending = pendingOrError(component, result, options, theme, context, gutter, "Editing…");
+    if (pending) return pending;
 
     const details = result.details as EditToolDetails | undefined;
     const diff = details?.diff ?? "";
     const lines: string[] = [];
 
     if (diff) {
-      const { additions, removals } = countDiffChanges(diff);
-      lines.push(formatEditSummary(additions, removals, theme));
-      const renderedDiff = renderDiff(diff).split("\n");
-      lines.push(...previewLines(renderedDiff, options, theme, EDIT_DIFF_PREVIEW_LINES, "line"));
+      const analyzed = memoBy(context.state, "editDiff", [diff, themeKey(theme)], () => {
+        const { additions, removals } = countDiffChanges(diff);
+        return {
+          summary: formatEditSummary(additions, removals, theme),
+          renderedDiff: renderDiff(diff).split("\n"),
+        };
+      });
+      lines.push(analyzed.summary);
+      lines.push(...previewLines(analyzed.renderedDiff, options, theme, EDIT_DIFF_PREVIEW_LINES, "line"));
     } else {
       lines.push(theme.fg("dim", "No changes"));
     }
@@ -370,20 +355,19 @@ export const writeRenderers = {
   ): Component {
     const component = getResultComponent(context);
     const gutter = resultGutter(theme);
-
-    if (options.isPartial) {
-      component.setLines(runningResult(theme, "Writing…"), gutter);
-      return component;
-    }
-    if (context.isError) {
-      component.setLines(errorResultLines(result, options, theme), gutter);
-      return component;
-    }
+    const pending = pendingOrError(component, result, options, theme, context, gutter, "Writing…");
+    if (pending) return pending;
 
     const args = (context.args ?? {}) as WriteArgs;
     const rawPath = str(args?.file_path ?? args?.path) ?? "";
     const content = str(args?.content) ?? "";
-    const numLines = countLines(content);
+    const prepared = memoBy(context.state, "writeContent", [content], () => {
+      const rawLines = content.replace(/\r/g, "").replace(/\t/g, "   ").split("\n");
+      let totalLines = rawLines.length;
+      while (totalLines > 0 && rawLines[totalLines - 1] === "") totalLines--;
+      return { rawLines, totalLines, numLines: countLines(content) };
+    });
+    const { rawLines, totalLines, numLines } = prepared;
 
     const pathDisplay = rawPath
       ? linkPath(theme.bold(displayPath(rawPath, context.cwd)), rawPath, context.cwd)
@@ -394,23 +378,23 @@ export const writeRenderers = {
 
     if (!content) {
       lines.push(theme.fg("dim", "(No content)"));
-    } else {
-      const rawLines = content.replace(/\r/g, "").replace(/\t/g, "   ").split("\n");
-      let totalLines = rawLines.length;
-      while (totalLines > 0 && rawLines[totalLines - 1] === "") totalLines--;
-      if (totalLines > 0) {
-        lines.push(
-          ...previewRenderedLines(
-            totalLines,
-            options,
-            theme,
-            WRITE_PREVIEW_LINES,
-            "line",
-            (count) =>
-              highlightContent(rawLines.slice(0, count).join("\n"), rawPath || null, theme),
-          ),
-        );
-      }
+    } else if (totalLines > 0) {
+      lines.push(
+        ...previewRenderedLines(
+          totalLines,
+          options,
+          theme,
+          WRITE_PREVIEW_LINES,
+          "line",
+          (count) =>
+            memoBy(
+              context.state,
+              "writeHighlight",
+              [rawLines, rawPath, themeKey(theme), count],
+              () => highlightContent(rawLines.slice(0, count).join("\n"), rawPath || null, theme),
+            ),
+        ),
+      );
     }
 
     component.setLines(lines, gutter);
@@ -431,6 +415,58 @@ function patternArgs(pattern: string | null, rawPath: string | null, cwd: string
   return parts.join(", ");
 }
 
+interface ListResultConfig {
+  /** Body text that means "nothing found". */
+  emptyBody: string;
+  /** Dim line shown when nothing was found. */
+  emptyText: string;
+  /** Count summary line for the parsed items. */
+  countLine: (count: number) => string;
+  /** Noun used by the expand hint. */
+  noun: string;
+  maxLines: number;
+  /** Warnings derived from details when the result has no trailing notice. */
+  warnings: (details: unknown) => string[];
+}
+
+/** Shared result block for grep/find/ls style list output. */
+function renderListResult(
+  result: RenderResult,
+  options: RenderOptions,
+  theme: Theme,
+  context: RenderContext,
+  config: ListResultConfig,
+): Component {
+  const component = getResultComponent(context);
+  const gutter = resultGutter(theme);
+  const pending = pendingOrError(component, result, options, theme, context, gutter);
+  if (pending) return pending;
+
+  const { body, notice } = splitNotice(extractTextCached(result, context).trim());
+  const lines: string[] = [];
+
+  if (!body || body === config.emptyBody) {
+    lines.push(theme.fg("dim", config.emptyText));
+  } else {
+    const items = body.split("\n").filter((line) => line.trim() !== "");
+    lines.push(config.countLine(items.length));
+    lines.push(
+      ...previewRawLines(items, options, theme, config.maxLines, config.noun, (line) =>
+        theme.fg("toolOutput", line),
+      ),
+    );
+  }
+
+  const warnings: string[] = [];
+  if (notice) warnings.push(notice);
+  else warnings.push(...config.warnings(result.details));
+  const warning = warningLine(theme, warnings);
+  if (warning) lines.push(warning);
+
+  component.setLines(lines, gutter);
+  return component;
+}
+
 export function renderGrepCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
   const args = (rawArgs ?? {}) as GrepArgs;
   const pattern = str(args?.pattern);
@@ -445,49 +481,23 @@ export function renderGrepResult(
   theme: Theme,
   context: RenderContext,
 ): Component {
-  const component = getResultComponent(context);
-  const gutter = resultGutter(theme);
-
-  if (options.isPartial) {
-    component.setLines(runningResult(theme), gutter);
-    return component;
-  }
-  if (context.isError) {
-    component.setLines(errorResultLines(result, options, theme), gutter);
-    return component;
-  }
-
-  const details = result.details as GrepToolDetails | undefined;
-  const { body, notice } = splitNotice(extractText(result).trim());
-  const lines: string[] = [];
-
-  if (!body || body === "No matches found") {
-    lines.push(theme.fg("dim", "No matches found"));
-  } else {
-    const matches = body.split("\n").filter((line) => line.trim() !== "");
-    lines.push(`Found ${theme.bold(String(matches.length))} ${plural(matches.length, "line")}`);
-    lines.push(
-      ...previewRawLines(matches, options, theme, SEARCH_PREVIEW_LINES, "line", (line) =>
-        theme.fg("toolOutput", line),
-      ),
-    );
-  }
-
-  const warnings: string[] = [];
-  if (notice) {
-    warnings.push(notice);
-  } else {
-    if (details?.matchLimitReached) warnings.push(`${details.matchLimitReached} matches limit`);
-    if (details?.truncation?.truncated) {
-      warnings.push(`${formatSize(details.truncation.maxBytes ?? DEFAULT_MAX_BYTES)} limit`);
-    }
-    if (details?.linesTruncated) warnings.push("some lines truncated");
-  }
-  const warning = warningLine(theme, warnings);
-  if (warning) lines.push(warning);
-
-  component.setLines(lines, gutter);
-  return component;
+  return renderListResult(result, options, theme, context, {
+    emptyBody: "No matches found",
+    emptyText: "No matches found",
+    countLine: (count) => `Found ${theme.bold(String(count))} ${plural(count, "line")}`,
+    noun: "line",
+    maxLines: SEARCH_PREVIEW_LINES,
+    warnings: (rawDetails) => {
+      const details = rawDetails as GrepToolDetails | undefined;
+      const warnings: string[] = [];
+      if (details?.matchLimitReached) warnings.push(`${details.matchLimitReached} matches limit`);
+      if (details?.truncation?.truncated) {
+        warnings.push(`${formatSize(details.truncation.maxBytes ?? DEFAULT_MAX_BYTES)} limit`);
+      }
+      if (details?.linesTruncated) warnings.push("some lines truncated");
+      return warnings;
+    },
+  });
 }
 
 // =========================================================================
@@ -508,48 +518,22 @@ export function renderFindResult(
   theme: Theme,
   context: RenderContext,
 ): Component {
-  const component = getResultComponent(context);
-  const gutter = resultGutter(theme);
-
-  if (options.isPartial) {
-    component.setLines(runningResult(theme), gutter);
-    return component;
-  }
-  if (context.isError) {
-    component.setLines(errorResultLines(result, options, theme), gutter);
-    return component;
-  }
-
-  const details = result.details as FindToolDetails | undefined;
-  const { body, notice } = splitNotice(extractText(result).trim());
-  const lines: string[] = [];
-
-  if (!body || body === "No files found matching pattern") {
-    lines.push(theme.fg("dim", "No files found"));
-  } else {
-    const files = body.split("\n").filter((line) => line.trim() !== "");
-    lines.push(`Found ${theme.bold(String(files.length))} ${plural(files.length, "file")}`);
-    lines.push(
-      ...previewRawLines(files, options, theme, SEARCH_PREVIEW_LINES, "file", (line) =>
-        theme.fg("toolOutput", line),
-      ),
-    );
-  }
-
-  const warnings: string[] = [];
-  if (notice) {
-    warnings.push(notice);
-  } else {
-    if (details?.resultLimitReached) warnings.push(`${details.resultLimitReached} results limit`);
-    if (details?.truncation?.truncated) {
-      warnings.push(`${formatSize(details.truncation.maxBytes ?? DEFAULT_MAX_BYTES)} limit`);
-    }
-  }
-  const warning = warningLine(theme, warnings);
-  if (warning) lines.push(warning);
-
-  component.setLines(lines, gutter);
-  return component;
+  return renderListResult(result, options, theme, context, {
+    emptyBody: "No files found matching pattern",
+    emptyText: "No files found",
+    countLine: (count) => `Found ${theme.bold(String(count))} ${plural(count, "file")}`,
+    noun: "file",
+    maxLines: SEARCH_PREVIEW_LINES,
+    warnings: (rawDetails) => {
+      const details = rawDetails as FindToolDetails | undefined;
+      const warnings: string[] = [];
+      if (details?.resultLimitReached) warnings.push(`${details.resultLimitReached} results limit`);
+      if (details?.truncation?.truncated) {
+        warnings.push(`${formatSize(details.truncation.maxBytes ?? DEFAULT_MAX_BYTES)} limit`);
+      }
+      return warnings;
+    },
+  });
 }
 
 // =========================================================================
@@ -569,48 +553,21 @@ export function renderLsResult(
   theme: Theme,
   context: RenderContext,
 ): Component {
-  const component = getResultComponent(context);
-  const gutter = resultGutter(theme);
-
-  if (options.isPartial) {
-    component.setLines(runningResult(theme), gutter);
-    return component;
-  }
-  if (context.isError) {
-    component.setLines(errorResultLines(result, options, theme), gutter);
-    return component;
-  }
-
-  const details = result.details as LsToolDetails | undefined;
-  const { body, notice } = splitNotice(extractText(result).trim());
-  const lines: string[] = [];
-
-  if (!body || body === "(empty directory)") {
-    lines.push(theme.fg("dim", "(empty directory)"));
-  } else {
-    const entries = body.split("\n").filter((line) => line.trim() !== "");
-    lines.push(
-      `Listed ${theme.bold(String(entries.length))} ${plural(entries.length, "entry", "entries")}`,
-    );
-    lines.push(
-      ...previewRawLines(entries, options, theme, LIST_PREVIEW_LINES, "line", (line) =>
-        theme.fg("toolOutput", line),
-      ),
-    );
-  }
-
-  const warnings: string[] = [];
-  if (notice) {
-    warnings.push(notice);
-  } else {
-    if (details?.entryLimitReached) warnings.push(`${details.entryLimitReached} entries limit`);
-    if (details?.truncation?.truncated) {
-      warnings.push(`${formatSize(details.truncation.maxBytes ?? DEFAULT_MAX_BYTES)} limit`);
-    }
-  }
-  const warning = warningLine(theme, warnings);
-  if (warning) lines.push(warning);
-
-  component.setLines(lines, gutter);
-  return component;
+  return renderListResult(result, options, theme, context, {
+    emptyBody: "(empty directory)",
+    emptyText: "(empty directory)",
+    countLine: (count) =>
+      `Listed ${theme.bold(String(count))} ${plural(count, "entry", "entries")}`,
+    noun: "line",
+    maxLines: LIST_PREVIEW_LINES,
+    warnings: (rawDetails) => {
+      const details = rawDetails as LsToolDetails | undefined;
+      const warnings: string[] = [];
+      if (details?.entryLimitReached) warnings.push(`${details.entryLimitReached} entries limit`);
+      if (details?.truncation?.truncated) {
+        warnings.push(`${formatSize(details.truncation.maxBytes ?? DEFAULT_MAX_BYTES)} limit`);
+      }
+      return warnings;
+    },
+  });
 }

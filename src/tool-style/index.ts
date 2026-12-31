@@ -38,16 +38,16 @@ import {
 type SlotRenderers = Required<Pick<ToolRenderers, "renderCall" | "renderResult">>;
 
 /** Renderers for pi's built-in tools, keyed by tool name. */
-const builtIns: Record<string, SlotRenderers> = {
-  read: { renderCall: renderReadCall, renderResult: renderReadResult },
-  bash: createShellRenderers("Bash"),
-  powershell: createShellRenderers("PowerShell"),
-  edit: editRenderers,
-  write: writeRenderers,
-  grep: { renderCall: renderGrepCall, renderResult: renderGrepResult },
-  find: { renderCall: renderFindCall, renderResult: renderFindResult },
-  ls: { renderCall: renderLsCall, renderResult: renderLsResult },
-};
+const builtIns = new Map<string, SlotRenderers>([
+  ["read", { renderCall: renderReadCall, renderResult: renderReadResult }],
+  ["bash", createShellRenderers("Bash")],
+  ["powershell", createShellRenderers("PowerShell")],
+  ["edit", editRenderers],
+  ["write", writeRenderers],
+  ["grep", { renderCall: renderGrepCall, renderResult: renderGrepResult }],
+  ["find", { renderCall: renderFindCall, renderResult: renderFindResult }],
+  ["ls", { renderCall: renderLsCall, renderResult: renderLsResult }],
+]);
 
 type GenericRenderers = ReturnType<typeof createGenericRenderers>;
 
@@ -70,7 +70,7 @@ export function registerToolStyle(pi: ExtensionAPI): void {
     // pi's own tools always use the Claude Code style, even when another
     // extension or the built-in extension defined renderers of its own.
     const dedicated: SlotRenderers | undefined =
-      builtIns[toolName] ??
+      builtIns.get(toolName) ??
       (toolName === "codemode"
         ? codemodeRenderers
         : toolName.startsWith("mcp__")

@@ -17,12 +17,23 @@ import type { RenderContext } from "./types.ts";
  * Each line is truncated to the viewport width (Claude Code keeps the tool
  * call on one line and truncates long arguments instead of wrapping them).
  */
+function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export class ToolCallLine implements Component {
   private lines: string[] = [];
   private cachedWidth: number | undefined;
   private cachedLines: string[] | undefined;
 
   setLines(lines: string[]): void {
+    // Streaming re-renders often produce identical lines; keep the render cache.
+    if (sameLines(this.lines, lines)) return;
     this.lines = lines;
     this.cachedWidth = undefined;
     this.cachedLines = undefined;
@@ -52,12 +63,18 @@ export class ToolCallLine implements Component {
 export class ToolResultBlock implements Component {
   private lines: string[] = [];
   private prefix = "";
+  private indent = "";
+  private prefixWidth = 0;
   private cachedWidth: number | undefined;
   private cachedLines: string[] | undefined;
 
   setLines(lines: string[], prefix: string): void {
+    // Streaming re-renders often produce identical lines; keep the render cache.
+    if (this.prefix === prefix && sameLines(this.lines, lines)) return;
     this.lines = lines;
     this.prefix = prefix;
+    this.prefixWidth = visibleWidth(prefix);
+    this.indent = " ".repeat(this.prefixWidth);
     this.cachedWidth = undefined;
     this.cachedLines = undefined;
   }
@@ -72,8 +89,8 @@ export class ToolResultBlock implements Component {
       return this.cachedLines;
     }
     const safeWidth = Math.max(1, width);
-    const prefixWidth = visibleWidth(this.prefix);
-    const indent = " ".repeat(prefixWidth);
+    const prefixWidth = this.prefixWidth;
+    const indent = this.indent;
     const bodyWidth = Math.max(1, safeWidth - prefixWidth);
     const out: string[] = [];
 

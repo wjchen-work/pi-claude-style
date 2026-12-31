@@ -116,7 +116,8 @@ function pointerAnsi(): string {
  */
 function promptPrefix(markdown: string): string {
   const pointer = pointerAnsi();
-  const firstLine = markdown.split("\n", 1)[0] ?? "";
+  const newline = markdown.indexOf("\n");
+  const firstLine = newline === -1 ? markdown : markdown.slice(0, newline);
   if (!BLOCK_START.test(firstLine)) {
     return pointer;
   }
@@ -150,8 +151,9 @@ function truncatePrompt(text: string): string {
 
 /** Paint each `ultrathink` trigger in rainbow colors, like Claude Code. */
 function highlightUltrathink(text: string): string {
-  const matches = [...text.matchAll(ULTRATHINK_TRIGGER)];
-  if (matches.length === 0) {
+  ULTRATHINK_TRIGGER.lastIndex = 0;
+  let match = ULTRATHINK_TRIGGER.exec(text);
+  if (!match) {
     return text;
   }
 
@@ -160,12 +162,8 @@ function highlightUltrathink(text: string): string {
   let result = "";
   let cursor = 0;
 
-  for (const match of matches) {
-    const start = match.index ?? 0;
-    if (start < cursor) {
-      continue;
-    }
-
+  while (match) {
+    const start = match.index;
     result += text.slice(cursor, start);
     const word = match[0];
     for (let i = 0; i < word.length; i++) {
@@ -173,8 +171,10 @@ function highlightUltrathink(text: string): string {
     }
     result += restore;
     cursor = start + word.length;
+    match = ULTRATHINK_TRIGGER.exec(text);
   }
 
+  ULTRATHINK_TRIGGER.lastIndex = 0;
   return result + text.slice(cursor);
 }
 

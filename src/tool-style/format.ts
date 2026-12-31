@@ -14,7 +14,7 @@ import {
   type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
 import type { RenderContext, RenderOptions, RenderResult } from "./types.ts";
-import { ToolCallLine } from "./components.ts";
+import { getCallComponent, type ToolCallLine, type ToolResultBlock } from "./components.ts";
 
 /** Claude Code's bullet glyph (`BLACK_CIRCLE` in `figures.ts`). */
 export const TOOL_BULLET = process.platform === "darwin" ? "⏺" : "●";
@@ -37,20 +37,77 @@ export function str(value: unknown): string | null {
   return null;
 }
 
+/** Cached home directory; used to shorten paths on every render. */
+const HOME_DIR = homedir();
+
 // eslint-disable-next-line no-control-regex
 const ANSI_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 /** Strip terminal escape sequences so tool output cannot corrupt the TUI. */
 export function stripAnsi(text: string): string {
+  if (!text.includes("\u001b")) return text;
   return text.replace(ANSI_PATTERN, "");
 }
 
 /** Text blocks of a tool result, joined the way pi joins them. */
 export function extractText(result: RenderResult): string {
-  return result.content
-    .filter((block) => block.type === "text")
-    .map((block) => stripAnsi(block.text ?? "").replace(/\r/g, ""))
-    .join("\n");
+  let out = "";
+  let first = true;
+  for (const block of result.content) {
+    if (block.type !== "text") continue;
+    if (!first) out += "\n";
+    first = false;
+    const text = stripAnsi(block.text ?? "");
+    out += text.includes("\r") ? text.replace(/\r/g, "") : text;
+  }
+  return out;
+}
+
+/**
+ * Cache a derived value on the tool row's renderer state, keyed by inputs
+ * compared with `===`. pi hands out one `state` object per tool call, so the
+ * cache survives across streaming re-renders.
+ */
+export function memoBy<T>(
+  state: Record<string, unknown>,
+  slot: string,
+  inputs: readonly unknown[],
+  compute: () => T,
+): T {
+  const entry = state[slot] as { inputs: readonly unknown[]; value: T } | undefined;
+  if (entry && sameInputs(entry.inputs, inputs)) return entry.value;
+  const value = compute();
+  state[slot] = { inputs, value };
+  return value;
+}
+
+function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Identity of the active theme's ANSI output, so memoized styled lines are
+ * recomputed after a theme switch.
+ */
+export function themeKey(theme: Theme): string {
+  return (
+    `${theme.getColorMode()}|${theme.getFgAnsi("toolOutput")}|${theme.getFgAnsi("error")}` +
+    `|${theme.getFgAnsi("success")}|${theme.getFgAnsi("dim")}`
+  );
+}
+
+/** `extractText` memoized per tool row, keyed on the result content. */
+export function extractTextCached(result: RenderResult, context: RenderContext): string {
+  const last = result.content[result.content.length - 1];
+  const lastLength = last?.type === "text" ? (last.text?.length ?? 0) : -1;
+  return memoBy(context.state, "text", [result.content, result.content.length, lastLength], () =>
+    extractText(result),
+  );
 }
 
 export function hasImage(result: RenderResult): boolean {
@@ -144,7 +201,11 @@ export function previewRawLines(
     theme,
     max,
     singular,
-    (count) => lines.slice(0, count).map(style),
+    (count) => {
+      const styled: string[] = [];
+      for (let i = 0; i < count; i++) styled.push(style(lines[i] ?? ""));
+      return styled;
+    },
     pluralForm,
   );
 }
@@ -160,7 +221,7 @@ export function displayPath(rawPath: string, cwd: string): string {
   const rel = relative(cwd, absolute);
   if (rel === "") return ".";
   if (!rel.startsWith("..") && !isAbsolute(rel)) return rel;
-  const home = homedir();
+  const home = HOME_DIR;
   if (absolute === home) return "~";
   if (absolute.startsWith(home + sep)) return `~${absolute.slice(home.length)}`;
   return rawPath;
@@ -233,6 +294,32 @@ export function buildCallLines(
   return lines;
 }
 
+/**
+ * Truncate a long multi-line snippet to `maxLines` lines and `maxChars` chars
+ * for collapsed call headers; expanded mode keeps the full text.
+ */
+export function truncatePreview(
+  text: string,
+  maxLines: number,
+  maxChars: number,
+  expanded: boolean,
+): string {
+  if (expanded) return text;
+  const lines = text.split("\n");
+  const needsLineTruncation = lines.length > maxLines;
+  const needsCharTruncation = text.length > maxChars;
+  if (!needsLineTruncation && !needsCharTruncation) return text;
+
+  let truncated = text;
+  if (needsLineTruncation) {
+    truncated = lines.slice(0, maxLines).join("\n");
+  }
+  if (truncated.length > maxChars) {
+    truncated = truncated.slice(0, maxChars);
+  }
+  return `${truncated.trim()}…`;
+}
+
 /** Reuse/update the call component with a fresh header. */
 export function setCallLines(
   context: RenderContext,
@@ -240,8 +327,7 @@ export function setCallLines(
   toolName: string,
   argsText: string,
 ): ToolCallLine {
-  const component =
-    context.lastComponent instanceof ToolCallLine ? context.lastComponent : new ToolCallLine();
+  const component = getCallComponent(context);
   component.setLines(buildCallLines(theme, context, toolName, argsText));
   return component;
 }
@@ -261,6 +347,30 @@ export function warningLine(theme: Theme, warnings: string[]): string | null {
   return warnings.length > 0 ? theme.fg("warning", `[${warnings.join(". ")}]`) : null;
 }
 
+/**
+ * Shared `isPartial` / `isError` handling for result renderers. Returns the
+ * component when it handled the state, or `null` to continue normal rendering.
+ */
+export function pendingOrError(
+  component: ToolResultBlock,
+  result: RenderResult,
+  options: RenderOptions,
+  theme: Theme,
+  context: RenderContext,
+  gutter: string,
+  runningLabel = "Running…",
+): ToolResultBlock | null {
+  if (options.isPartial) {
+    component.setLines(runningResult(theme, runningLabel), gutter);
+    return component;
+  }
+  if (context.isError) {
+    component.setLines(errorResultLines(result, options, theme), gutter);
+    return component;
+  }
+  return null;
+}
+
 /** Claude Code's fallback error rendering: red text, truncated to 10 lines. */
 export function errorResultLines(
   result: RenderResult,
@@ -275,9 +385,9 @@ export function errorResultLines(
     message = `Error: ${message}`;
   }
   const lines = message.split("\n");
-  const max = options.expanded ? lines.length : COLLAPSED_ERROR_LINES;
-  const shown = lines.slice(0, max).map((line) => theme.fg("error", line));
-  const remaining = lines.length - max;
+  const visible = options.expanded ? lines : lines.slice(0, COLLAPSED_ERROR_LINES);
+  const shown = visible.map((line) => theme.fg("error", line));
+  const remaining = lines.length - visible.length;
   if (remaining > 0) {
     shown.push(expandHint(theme, remaining, plural(remaining, "line"), "to see all"));
   }
@@ -286,9 +396,16 @@ export function errorResultLines(
 
 /** Split pi's trailing `\n\n[...]` tool notice from the result body. */
 export function splitNotice(text: string): { body: string; notice: string | null } {
-  const match = text.match(/\n\n\[([\s\S]+)\]$/);
-  if (!match || match.index === undefined) {
+  if (!text.endsWith("]")) {
     return { body: text, notice: null };
   }
-  return { body: text.slice(0, match.index).trimEnd(), notice: match[1] ?? null };
+  let index = text.indexOf("\n\n[");
+  while (index !== -1) {
+    const notice = text.slice(index + 3, -1);
+    if (notice.length > 0) {
+      return { body: text.slice(0, index).trimEnd(), notice };
+    }
+    index = text.indexOf("\n\n[", index + 1);
+  }
+  return { body: text, notice: null };
 }

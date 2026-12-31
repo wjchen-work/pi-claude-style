@@ -70,6 +70,18 @@ function isThinkingPart(part: unknown): part is { type: "thinking"; thinking?: s
  * found without walking the whole message on every delta.
  */
 function getLastThinkingRun(content: readonly unknown[]): ThinkingRun | null {
+  // Fast path: streaming usually leaves a single trailing thinking block.
+  let last = content.length - 1;
+  while (last >= 0 && !isThinkingPart(content[last])) last--;
+  if (last < 0) return null;
+  const lastPart = content[last];
+  if (isThinkingPart(lastPart)) {
+    const single = lastPart.thinking?.trim();
+    if (single && (last === 0 || !isThinkingPart(content[last - 1]))) {
+      return { markdown: single };
+    }
+  }
+
   let i = content.length - 1;
 
   while (i >= 0) {
@@ -152,7 +164,23 @@ function isVisibleThinkingMarkdown(markdown: string): boolean {
  * Idempotent: pi may call the transformer on every render with the original
  * Markdown, but never double-prefix if it already ran.
  */
+let cachedInput: string | null = null;
+let cachedVisible: string | null = null;
+let cachedOutput = "";
+
 export function formatThinkingMarkdown(markdown: string): string {
+  // The same Markdown is transformed on every render; memoize the last result.
+  if (markdown === cachedInput && visibleThinkingMarkdown === cachedVisible) {
+    return cachedOutput;
+  }
+  const output = renderThinkingMarkdown(markdown);
+  cachedInput = markdown;
+  cachedVisible = visibleThinkingMarkdown;
+  cachedOutput = output;
+  return output;
+}
+
+function renderThinkingMarkdown(markdown: string): string {
   if (!markdown.trim()) {
     return markdown;
   }
