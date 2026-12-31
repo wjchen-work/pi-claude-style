@@ -10,6 +10,8 @@ Claude Code style behaviors to pi.
 - **Claude Code style thinking display** — expanded thinking blocks show a
   `∴ Thinking…` header with indented content; hidden blocks show
   `∴ Thinking (<key> to expand)` using pi's current toggle keybinding.
+  Only the latest thinking block is shown — earlier ones are hidden entirely,
+  mirroring Claude Code's transcript-mode `hideInTranscript` behavior.
   Visibility remains controlled by pi's built-in `hideThinkingBlock`
   setting (`Ctrl+T`).
 - **Claude Code style tool display** — built-in tools (`read`, `bash`,
