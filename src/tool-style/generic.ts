@@ -1,0 +1,283 @@
+/**
+ * Claude Code style renderers for tools without a dedicated built-in shape:
+ * the `codemode` tool, MCP tools, pi's tool-search/resource tools, and any
+ * tool registered by another extension.
+ *
+ * They follow the same layout as the built-in renderers: `● Tool(args)` call
+ * headers and `  ⎿  ` result blocks with Claude Code summaries, collapsed
+ * previews and dim `… +N lines (ctrl+e to expand)` hints.
+ */
+
+import type { Component } from "@earendil-works/pi-tui";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import type {
+  CodemodeCall,
+  CodemodeDetails,
+  GenericDetails,
+  RenderContext,
+  RenderOptions,
+  RenderResult,
+} from "./types.ts";
+import { getResultComponent } from "./components.ts";
+import {
+  COLLAPSED_OUTPUT_LINES,
+  errorResultLines,
+  extractText,
+  hasImage,
+  outputLines,
+  plural,
+  previewLines,
+  resultGutter,
+  runningResult,
+  setCallLines,
+  splitNotice,
+  str,
+  warningLine,
+} from "./format.ts";
+
+const ARG_PREVIEW_CHARS = 160;
+const ARG_VALUE_PREVIEW_CHARS = 60;
+const SCRIPT_PREVIEW_LINES = 2;
+const SCRIPT_PREVIEW_CHARS = 160;
+const CODEMODE_HEADER = /^Script (completed|failed)\nWall time ([\d.]+) seconds\nOutput:\n/;
+
+/**
+ * Claude Code names built-in tools in PascalCase (`Read`, `Bash`, `Search`).
+ * MCP tools show as `server/tool`; snake_case names from other extensions
+ * become `PascalCase`, and names that are already mixed-case stay as written.
+ */
+export function displayToolName(toolName: string): string {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName);
+  if (mcp) return `${mcp[1]}/${mcp[2]}`;
+  if (/^[a-z][a-z0-9_]*$/.test(toolName) && toolName.includes("_")) {
+    return toolName
+      .split("_")
+      .filter(Boolean)
+      .map((part) => `${part[0]!.toUpperCase()}${part.slice(1)}`)
+      .join("");
+  }
+  return toolName;
+}
+
+function previewValue(value: unknown, limit: number): string {
+  let text: string;
+  if (typeof value === "string") {
+    text = JSON.stringify(value);
+  } else {
+    try {
+      text = JSON.stringify(value) ?? String(value);
+    } catch {
+      text = String(value);
+    }
+  }
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+function expandedValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
+ * Compact `key: value, key: value` argument summary; expanded mode lists one
+ * `key: value` per line with pretty-printed JSON for non-string values.
+ */
+export function formatToolArgs(args: unknown, expanded: boolean): string {
+  if (args === null || args === undefined) return "";
+  const entries =
+    typeof args === "object" && !Array.isArray(args)
+      ? Object.entries(args as Record<string, unknown>)
+      : ([["args", args]] as Array<[string, unknown]>);
+  const visible = entries.filter(([, value]) => value !== undefined);
+  if (visible.length === 0) return "";
+
+  if (expanded) {
+    return visible.map(([key, value]) => `${key}: ${expandedValue(value)}`).join("\n");
+  }
+  const joined = visible
+    .map(([key, value]) => `${key}: ${previewValue(value, ARG_VALUE_PREVIEW_CHARS)}`)
+    .join(", ");
+  return joined.length > ARG_PREVIEW_CHARS ? `${joined.slice(0, ARG_PREVIEW_CHARS - 1)}…` : joined;
+}
+
+/** Generic renderers for any tool: `● Name(args)` and a `⎿` output block. */
+export function createGenericRenderers(displayName: string) {
+  return {
+    renderCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+      return setCallLines(context, theme, displayName, formatToolArgs(rawArgs, context.expanded));
+    },
+
+    renderResult(
+      result: RenderResult,
+      options: RenderOptions,
+      theme: Theme,
+      context: RenderContext,
+    ): Component {
+      const component = getResultComponent(context);
+      const gutter = resultGutter(theme);
+
+      if (options.isPartial) {
+        component.setLines(runningResult(theme), gutter);
+        return component;
+      }
+      if (context.isError) {
+        component.setLines(errorResultLines(result, options, theme), gutter);
+        return component;
+      }
+
+      const details = result.details as GenericDetails | undefined;
+      const { body, notice } = splitNotice(extractText(result).trim());
+      const lines: string[] = [];
+
+      if (body) {
+        lines.push(
+          ...previewLines(outputLines(body, theme), options, theme, COLLAPSED_OUTPUT_LINES, "line"),
+        );
+      } else if (hasImage(result)) {
+        lines.push("Returned image");
+      } else {
+        lines.push(theme.fg("dim", "(No output)"));
+      }
+
+      const warnings: string[] = [];
+      if (notice) warnings.push(notice);
+      else if (details?.fullOutputPath) warnings.push(`Full output: ${details.fullOutputPath}`);
+      const warning = warningLine(theme, warnings);
+      if (warning) lines.push(warning);
+
+      component.setLines(lines, gutter);
+      return component;
+    },
+  };
+}
+
+// =========================================================================
+// Codemode
+// =========================================================================
+
+function formatScript(code: string, expanded: boolean): string {
+  if (expanded) return code;
+  const lines = code.split("\n");
+  const needsLineTruncation = lines.length > SCRIPT_PREVIEW_LINES;
+  const needsCharTruncation = code.length > SCRIPT_PREVIEW_CHARS;
+  if (!needsLineTruncation && !needsCharTruncation) return code;
+
+  let truncated = code;
+  if (needsLineTruncation) {
+    truncated = lines.slice(0, SCRIPT_PREVIEW_LINES).join("\n");
+  }
+  if (truncated.length > SCRIPT_PREVIEW_CHARS) {
+    truncated = truncated.slice(0, SCRIPT_PREVIEW_CHARS);
+  }
+  return `${truncated.trim()}…`;
+}
+
+function formatDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+function callStatusGlyph(status: CodemodeCall["status"], theme: Theme): string {
+  switch (status) {
+    case "running":
+      return theme.fg("dim", "…");
+    case "ok":
+      return theme.fg("success", "✓");
+    case "error":
+      return theme.fg("error", "✗");
+    case "cancelled":
+      return theme.fg("dim", "⊘");
+  }
+}
+
+function formatNestedCall(call: CodemodeCall, theme: Theme): string {
+  const parts = [callStatusGlyph(call.status, theme), call.name];
+  if (call.args) parts.push(theme.fg("dim", call.args));
+  if (call.durationMs !== undefined) parts.push(theme.fg("dim", formatDuration(call.durationMs)));
+  return parts.join(" ");
+}
+
+export const codemodeRenderers = {
+  renderCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+    const args = (rawArgs ?? {}) as { code?: unknown };
+    const code = str(args?.code);
+    let argsText: string;
+    if (code === null) {
+      argsText = theme.fg("error", "[invalid arg]");
+    } else if (!code) {
+      argsText = theme.fg("toolOutput", "...");
+    } else {
+      argsText = formatScript(code, context.expanded);
+    }
+    return setCallLines(context, theme, "Codemode", argsText);
+  },
+
+  renderResult(
+    result: RenderResult,
+    options: RenderOptions,
+    theme: Theme,
+    context: RenderContext,
+  ): Component {
+    const component = getResultComponent(context);
+    const gutter = resultGutter(theme);
+    const details = result.details as CodemodeDetails | undefined;
+    const calls = details?.calls ?? [];
+
+    if (options.isPartial) {
+      const label =
+        calls.length > 0
+          ? `Running… (${calls.length} ${plural(calls.length, "tool call")})`
+          : "Running…";
+      component.setLines(runningResult(theme, label), gutter);
+      return component;
+    }
+
+    const raw = extractText(result);
+    const header = CODEMODE_HEADER.exec(raw);
+    const failed = header?.[1] === "failed" || context.isError;
+    const wallTime = header?.[2];
+    const { body, notice } = splitNotice((header ? raw.slice(header[0].length) : raw).trim());
+    const lines: string[] = [];
+
+    const summary: string[] = [];
+    if (wallTime !== undefined) {
+      const duration = theme.bold(`${wallTime}s`);
+      summary.push(failed ? `Failed in ${duration}` : `Completed in ${duration}`);
+    } else {
+      summary.push(failed ? theme.fg("error", "Failed") : "Completed");
+    }
+    if (calls.length > 0) {
+      summary.push(`${theme.bold(String(calls.length))} ${plural(calls.length, "tool call")}`);
+    }
+    const failedCalls = calls.filter((call) => call.status === "error").length;
+    if (failedCalls > 0) {
+      summary.push(theme.fg("error", `${failedCalls} failed`));
+    }
+    lines.push(summary.join(" · "));
+
+    if (options.expanded && calls.length > 0) {
+      lines.push(...calls.map((call) => formatNestedCall(call, theme)));
+    }
+
+    if (body) {
+      const styled = failed
+        ? body.split("\n").map((line) => (line ? theme.fg("error", line) : ""))
+        : outputLines(body, theme);
+      lines.push(...previewLines(styled, options, theme, COLLAPSED_OUTPUT_LINES, "line"));
+    } else if (!failed) {
+      lines.push(theme.fg("dim", "(No output)"));
+    }
+
+    const warnings: string[] = [];
+    if (notice) warnings.push(notice);
+    else if (details?.fullOutputPath) warnings.push(`Full output: ${details.fullOutputPath}`);
+    const warning = warningLine(theme, warnings);
+    if (warning) lines.push(warning);
+
+    component.setLines(lines, gutter);
+    return component;
+  },
+};

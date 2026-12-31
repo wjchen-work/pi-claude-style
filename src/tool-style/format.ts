@@ -205,6 +205,21 @@ export function setCallLines(
   return component;
 }
 
+/** Dim placeholder line shown while a tool is still running. */
+export function runningResult(theme: Theme, label = "Running…"): string[] {
+  return [theme.fg("dim", label)];
+}
+
+/** Tool output lines colored like pi's `toolOutput` theme color. */
+export function outputLines(text: string, theme: Theme): string[] {
+  return text.split("\n").map((line) => (line ? theme.fg("toolOutput", line) : ""));
+}
+
+/** Dim warning line for `[a. b]`-style notices, or null without warnings. */
+export function warningLine(theme: Theme, warnings: string[]): string | null {
+  return warnings.length > 0 ? theme.fg("warning", `[${warnings.join(". ")}]`) : null;
+}
+
 /** Claude Code's fallback error rendering: red text, truncated to 10 lines. */
 export function errorResultLines(
   result: RenderResult,

@@ -14,14 +14,20 @@ Claude Code style behaviors to pi.
   mirroring Claude Code's transcript-mode `hideInTranscript` behavior.
   Visibility remains controlled by pi's built-in `hideThinkingBlock`
   setting (`Ctrl+T`).
-- **Claude Code style tool display** — built-in tools (`read`, `bash`,
-  `powershell`, `edit`, `write`, `grep`, `find`, `ls`) render without pi's
-  background-colored shell. Tool calls show a `●` bullet colored by state
-  (dim while running, green on success, red on error) followed by
-  `● Tool(args)`; results render as a `  ⎿  ` block with Claude Code style
-  summaries (`Read 42 lines`, `Added 2 lines, removed 1 line`,
-  `Wrote 10 lines to foo.ts`, `Found 3 files`, `(No output)`), colored diffs,
-  and dim `… +N lines (ctrl+e to expand)` hints for collapsed output.
+- **Claude Code style tool display** — every tool row renders without pi's
+  background-colored shell: built-in tools (`read`, `bash`, `powershell`,
+  `edit`, `write`, `grep`, `find`, `ls`), `codemode`, MCP tools, pi's tool
+  search and MCP resource tools, and any other tool without its own renderer.
+  Tool calls show a `●` bullet colored by state (dim while running, green on
+  success, red on error) followed by `● Tool(args)`; results render as a
+  `  ⎿  ` block with Claude Code style summaries (`Read 42 lines`,
+  `Added 2 lines, removed 1 line`, `Wrote 10 lines to foo.ts`,
+  `Found 3 files`, `(No output)`), colored diffs, and dim
+  `… +N lines (ctrl+e to expand)` hints for collapsed output. MCP tools are
+  labeled `server/tool`, `codemode` shows the script preview, its nested tool
+  calls, and the timing summary, and generic tools show `key: value` argument
+  summaries. Tools from other extensions that draw themselves keep their own
+  renderers.
 - **Claude Code style user messages** — user prompts are prefixed with a dim
   `❯ ` pointer, the `ultrathink` keyword is rainbow-highlighted character by
   character, and prompts longer than 10,000 characters collapse to a
@@ -29,6 +35,8 @@ Claude Code style behaviors to pi.
   `UserPromptMessage`.
 
 ## Install
+
+Requires pi 1.0.1 or newer (`pi.registerToolRenderer()`).
 
 ```bash
 # From a public git repository (recommended)

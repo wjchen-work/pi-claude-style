@@ -19,6 +19,10 @@ export interface RenderContext {
   expanded: boolean;
   showImages: boolean;
   isError: boolean;
+  /** Milliseconds the tool took, from the final result; undefined while it runs. */
+  durationMs?: number;
+  /** Horizontal padding from the outputPad setting. */
+  outputPad?: number;
   lastComponent: Component | undefined;
   state: Record<string, unknown>;
   invalidate: () => void;
@@ -78,4 +82,24 @@ export interface FindArgs {
 export interface LsArgs {
   path?: string;
   limit?: number;
+}
+
+/** One nested tool call made by a codemode script. */
+export interface CodemodeCall {
+  name: string;
+  args?: string;
+  status: "running" | "ok" | "error" | "cancelled";
+  durationMs?: number;
+  error?: string;
+  cost?: number;
+}
+
+export interface CodemodeDetails {
+  calls?: CodemodeCall[];
+  fullOutputPath?: string;
+}
+
+/** Details shared by MCP tools and other tools that spill long output to a file. */
+export interface GenericDetails {
+  fullOutputPath?: string;
 }

@@ -3,23 +3,19 @@
  *
  * Pi wraps tool rows in a `Box` whose background color signals the execution
  * state (`toolPendingBg` / `toolSuccessBg` / `toolErrorBg`). This module
- * re-registers pi's built-in tools with the same execution behavior but
- * `renderShell: "self"` and Claude Code style renderers: a plain `●` bullet
- * colored by state, `● Tool(args)` call lines, and `  ⎿  ` result blocks with
- * Claude Code's summary wording and truncation hints.
+ * installs a global tool renderer resolver so every tool row — pi's built-in
+ * tools, `codemode`, MCP tools, and tools from other extensions — is drawn in
+ * Claude Code style instead: a plain `●` bullet colored by state,
+ * `● Tool(args)` call lines, and `  ⎿  ` result blocks with Claude Code's
+ * summary wording and truncation hints.
+ *
+ * Using `registerToolRenderer()` instead of re-registering built-in tools
+ * keeps tool execution untouched (pi runs its own definitions) and also
+ * covers tools that are not registered yet, such as MCP tools in a resumed
+ * session before their server connects.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import {
-  createBashToolDefinition,
-  createEditToolDefinition,
-  createFindToolDefinition,
-  createGrepToolDefinition,
-  createLsToolDefinition,
-  createPowerShellToolDefinition,
-  createReadToolDefinition,
-  createWriteToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import {
   createShellRenderers,
   editRenderers,
@@ -33,77 +29,58 @@ import {
   renderReadResult,
   writeRenderers,
 } from "./renderers.ts";
+import {
+  codemodeRenderers,
+  createGenericRenderers,
+  displayToolName,
+} from "./generic.ts";
+
+type SlotRenderers = Required<Pick<ToolRenderers, "renderCall" | "renderResult">>;
+
+/** Renderers for pi's built-in tools, keyed by tool name. */
+function builtInRenderers(): Record<string, SlotRenderers> {
+  return {
+    read: { renderCall: renderReadCall, renderResult: renderReadResult },
+    bash: createShellRenderers("Bash"),
+    powershell: createShellRenderers("PowerShell"),
+    edit: editRenderers,
+    write: writeRenderers,
+    grep: { renderCall: renderGrepCall, renderResult: renderGrepResult },
+    find: { renderCall: renderFindCall, renderResult: renderFindResult },
+    ls: { renderCall: renderLsCall, renderResult: renderLsResult },
+  };
+}
 
 export function registerToolStyle(pi: ExtensionAPI): void {
-  const cwd = process.cwd();
+  const builtIns = builtInRenderers();
 
-  // Built-in renderer inheritance is per slot, but the default shell (the
-  // colored background Box) is only bypassed with `renderShell: "self"`, so
-  // every built-in tool is re-registered with the original definition spread
-  // in and both renderer slots replaced.
-  const read = createReadToolDefinition(cwd);
-  pi.registerTool({
-    ...read,
-    renderShell: "self",
-    renderCall: renderReadCall,
-    renderResult: renderReadResult,
-  });
+  pi.registerToolRenderer((toolName, next) => {
+    const base = next();
 
-  const bash = createBashToolDefinition(cwd);
-  const bashRenderers = createShellRenderers("Bash");
-  pi.registerTool({
-    ...bash,
-    renderShell: "self",
-    renderCall: bashRenderers.renderCall,
-    renderResult: bashRenderers.renderResult,
-  });
+    // pi's own tools always use the Claude Code style, even when another
+    // extension or the built-in extension defined renderers of its own.
+    const dedicated: SlotRenderers | undefined =
+      builtIns[toolName] ??
+      (toolName === "codemode"
+        ? codemodeRenderers
+        : toolName.startsWith("mcp__")
+          ? createGenericRenderers(displayToolName(toolName))
+          : undefined);
+    if (dedicated) {
+      return { ...base, renderShell: "self", ...dedicated };
+    }
 
-  const powershell = createPowerShellToolDefinition(cwd);
-  const powershellRenderers = createShellRenderers("PowerShell");
-  pi.registerTool({
-    ...powershell,
-    renderShell: "self",
-    renderCall: powershellRenderers.renderCall,
-    renderResult: powershellRenderers.renderResult,
-  });
+    // Tools from other extensions that draw themselves are left alone.
+    if (base?.renderCall || base?.renderResult) {
+      return base;
+    }
 
-  const edit = createEditToolDefinition(cwd);
-  pi.registerTool({
-    ...edit,
-    renderShell: "self",
-    renderCall: editRenderers.renderCall,
-    renderResult: editRenderers.renderResult,
-  });
-
-  const write = createWriteToolDefinition(cwd);
-  pi.registerTool({
-    ...write,
-    renderShell: "self",
-    renderCall: writeRenderers.renderCall,
-    renderResult: writeRenderers.renderResult,
-  });
-
-  const grep = createGrepToolDefinition(cwd);
-  pi.registerTool({
-    ...grep,
-    renderShell: "self",
-    renderCall: renderGrepCall,
-    renderResult: renderGrepResult,
-  });
-
-  const find = createFindToolDefinition(cwd);
-  pi.registerTool({
-    ...find,
-    renderShell: "self",
-    renderCall: renderFindCall,
-    renderResult: renderFindResult,
-  });
-
-  const ls = createLsToolDefinition(cwd);
-  pi.registerTool({
-    ...ls,
-    renderShell: "self",
-    renderCall: renderLsCall,
-    renderResult: renderLsResult,
+    // Any remaining tool (tool search, MCP resources, other extensions) gets
+    // the generic Claude Code look.
+    return {
+      ...base,
+      renderShell: "self",
+      ...createGenericRenderers(displayToolName(toolName)),
+    };
   });
 }

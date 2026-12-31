@@ -49,11 +49,14 @@ import {
   pathArg,
   plural,
   previewLines,
+  outputLines,
   resultGutter,
+  runningResult,
   setCallLines,
   splitNotice,
   str,
   trimTrailingEmptyLines,
+  warningLine,
 } from "./format.ts";
 
 /** Bash details in newer pi versions also report a full-output error. */
@@ -73,23 +76,12 @@ const SEARCH_PREVIEW_LINES = 5;
 const WRITE_PREVIEW_LINES = 10;
 const LIST_PREVIEW_LINES = 10;
 
-function runningResult(theme: Theme, label = "Running…"): string[] {
-  return [theme.fg("dim", label)];
-}
-
-function warningLine(theme: Theme, warnings: string[]): string | null {
-  return warnings.length > 0 ? theme.fg("warning", `[${warnings.join(". ")}]`) : null;
-}
-
-function outputLines(text: string, theme: Theme): string[] {
-  return text.split("\n").map((line) => (line ? theme.fg("toolOutput", line) : ""));
-}
-
 // =========================================================================
 // Read
 // =========================================================================
 
-export function renderReadCall(args: ReadArgs, theme: Theme, context: RenderContext): Component {
+export function renderReadCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+  const args = (rawArgs ?? {}) as ReadArgs;
   const rawPath = str(args?.file_path ?? args?.path);
   let argsText = pathArg(rawPath, theme, context.cwd, "...");
   const offset = args?.offset;
@@ -183,7 +175,8 @@ function formatShellCommand(command: string, expanded: boolean): string {
 /** Shell renderers shared by bash and powershell (only the label differs). */
 export function createShellRenderers(toolName: string) {
   return {
-    renderCall(args: ShellArgs, theme: Theme, context: RenderContext): Component {
+    renderCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+      const args = (rawArgs ?? {}) as ShellArgs;
       const command = str(args?.command);
       let argsText: string;
       if (command === null) {
@@ -305,7 +298,8 @@ function formatEditSummary(additions: number, removals: number, theme: Theme): s
 }
 
 export const editRenderers = {
-  renderCall(args: EditArgs, theme: Theme, context: RenderContext): Component {
+  renderCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+    const args = (rawArgs ?? {}) as EditArgs;
     const rawPath = str(args?.file_path ?? args?.path);
     const argsText = pathArg(rawPath, theme, context.cwd, "...");
     return setCallLines(context, theme, "Update", argsText);
@@ -358,7 +352,8 @@ function countLines(content: string): number {
 }
 
 export const writeRenderers = {
-  renderCall(args: WriteArgs, theme: Theme, context: RenderContext): Component {
+  renderCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+    const args = (rawArgs ?? {}) as WriteArgs;
     const rawPath = str(args?.file_path ?? args?.path);
     const argsText = pathArg(rawPath, theme, context.cwd, "...");
     return setCallLines(context, theme, "Write", argsText);
@@ -419,7 +414,8 @@ function patternArgs(pattern: string | null, rawPath: string | null, cwd: string
   return parts.join(", ");
 }
 
-export function renderGrepCall(args: GrepArgs, theme: Theme, context: RenderContext): Component {
+export function renderGrepCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+  const args = (rawArgs ?? {}) as GrepArgs;
   const pattern = str(args?.pattern);
   const rawPath = str(args?.path);
   const argsText = patternArgs(pattern, rawPath, context.cwd, theme);
@@ -479,7 +475,8 @@ export function renderGrepResult(
 // Find
 // =========================================================================
 
-export function renderFindCall(args: FindArgs, theme: Theme, context: RenderContext): Component {
+export function renderFindCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+  const args = (rawArgs ?? {}) as FindArgs;
   const pattern = str(args?.pattern);
   const rawPath = str(args?.path);
   const argsText = patternArgs(pattern, rawPath, context.cwd, theme);
@@ -538,7 +535,8 @@ export function renderFindResult(
 // Ls
 // =========================================================================
 
-export function renderLsCall(args: LsArgs, theme: Theme, context: RenderContext): Component {
+export function renderLsCall(rawArgs: unknown, theme: Theme, context: RenderContext): Component {
+  const args = (rawArgs ?? {}) as LsArgs;
   const rawPath = str(args?.path) ?? "";
   const argsText = pathArg(rawPath, theme, context.cwd, ".");
   return setCallLines(context, theme, "List", argsText);
