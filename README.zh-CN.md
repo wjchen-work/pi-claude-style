@@ -29,6 +29,10 @@
   （`Read 42 lines`、`Added 2 lines, removed 1 line`、
   `Wrote 10 lines to foo.ts`、`Found 3 files`、`(No output)`）、彩色 diff，
   折叠输出时以暗色 `… +N lines (ctrl+e to expand)` 提示展开。
+- **Claude Code 风格用户消息展示** —— 用户发送的消息前显示暗色 `❯ ` 指针；
+  `ultrathink` 关键字逐字符以彩虹色高亮；超过 10,000 字符的长消息折叠为
+  首尾预览并显示 `… +N lines …` 提示，与 Claude Code 的 `UserPromptMessage`
+  一致。
 
 ## 📦 安装
 
@@ -88,7 +92,9 @@ npm run lint:fix   # eslint . --fix
 .
 ├── index.ts          # 扩展入口（registerTool / registerCommand / pi.on）
 └── src/              # 功能实现（按需添加）
+    ├── markdown.ts   # 共享 Markdown 转换器分发
     ├── thinking.ts   # Claude Code 风格思考内容展示
+    ├── user-style.ts # Claude Code 风格用户消息展示
     └── tool-style/   # Claude Code 风格工具调用/结果渲染
 ```
 

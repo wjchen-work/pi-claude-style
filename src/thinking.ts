@@ -11,7 +11,8 @@
  * Visibility itself stays under pi's built-in `hideThinkingBlock` setting
  * (`Ctrl+T` / `/settings`): when hidden, pi renders only the label (which we
  * customize via `ctx.ui.setHiddenThinkingLabel`); when visible, pi renders
- * the thinking Markdown (which we decorate via `registerMarkdownTransformer`).
+ * the thinking Markdown (decorated by the shared transformer in
+ * `markdown.ts`, since pi allows one transformer per extension).
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -74,13 +75,6 @@ function applyHiddenThinkingLabel(ctx: ExtensionContext): void {
 }
 
 export function registerThinkingDisplay(pi: ExtensionAPI): void {
-  pi.registerMarkdownTransformer((markdown, { messageType }) => {
-    if (messageType !== "assistant-thinking") {
-      return markdown;
-    }
-    return formatThinkingMarkdown(markdown);
-  });
-
   pi.on("session_start", async (_event, ctx) => {
     applyHiddenThinkingLabel(ctx);
   });

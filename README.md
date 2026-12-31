@@ -20,6 +20,11 @@ Claude Code style behaviors to pi.
   summaries (`Read 42 lines`, `Added 2 lines, removed 1 line`,
   `Wrote 10 lines to foo.ts`, `Found 3 files`, `(No output)`), colored diffs,
   and dim `… +N lines (ctrl+e to expand)` hints for collapsed output.
+- **Claude Code style user messages** — user prompts are prefixed with a dim
+  `❯ ` pointer, the `ultrathink` keyword is rainbow-highlighted character by
+  character, and prompts longer than 10,000 characters collapse to a
+  head/tail preview with an `… +N lines …` notice, matching Claude Code's
+  `UserPromptMessage`.
 
 ## Install
 
@@ -78,7 +83,9 @@ npm run lint:fix   # eslint . --fix
 .
 ├── index.ts          # extension entry point (registerTool / registerCommand / pi.on)
 └── src/              # feature implementation (add as needed)
+    ├── markdown.ts    # shared Markdown transformer dispatch
     ├── thinking.ts   # Claude Code style thinking display
+    ├── user-style.ts # Claude Code style user message display
     └── tool-style/   # Claude Code style tool call/result rendering
 ```
 
