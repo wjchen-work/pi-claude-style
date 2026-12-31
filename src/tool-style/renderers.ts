@@ -40,6 +40,7 @@ import type {
 import { getResultComponent } from "./components.ts";
 import {
   COLLAPSED_OUTPUT_LINES,
+  collapseSpec,
   displayPath,
   extractTextCached,
   hasImage,
@@ -49,15 +50,13 @@ import {
   pathArg,
   pendingOrError,
   plural,
-  previewLines,
-  previewRawLines,
-  previewRenderedLines,
   outputLines,
   resultGutter,
   runningResult,
   setCallLines,
   splitNotice,
   str,
+  styledBlock,
   themeKey,
   trimTrailingEmptyLines,
   truncatePreview,
@@ -219,18 +218,14 @@ export function createShellRenderers(toolName: string) {
         }
       }
 
-      const lines: string[] = [];
+      const head: string[] = [];
+      const bodyLines: string[] = [];
       if (!body) {
-        lines.push(theme.fg("dim", "(No output)"));
+        head.push(theme.fg("dim", "(No output)"));
       } else {
-        lines.push(
-          ...previewRawLines(
-            body.split("\n"),
-            options,
-            theme,
-            COLLAPSED_OUTPUT_LINES,
-            "line",
-            (line) => (line ? theme.fg("toolOutput", line) : ""),
+        bodyLines.push(
+          ...styledBlock(context, "shellBody", body, theme, (line) =>
+            line ? theme.fg("toolOutput", line) : "",
           ),
         );
       }
@@ -252,10 +247,17 @@ export function createShellRenderers(toolName: string) {
           );
         }
       }
+      const tail: string[] = [];
       const warning = warningLine(theme, warnings);
-      if (warning) lines.push(warning);
+      if (warning) tail.push(warning);
 
-      component.setLines(lines, gutter);
+      component.setLines(
+        [...head, ...bodyLines, ...tail],
+        gutter,
+        options.expanded
+          ? undefined
+          : collapseSpec(theme, head.length, tail.length, COLLAPSED_OUTPUT_LINES, "line"),
+      );
       return component;
     },
   };
@@ -318,13 +320,18 @@ export const editRenderers = {
           renderedDiff: renderDiff(diff).split("\n"),
         };
       });
-      lines.push(analyzed.summary);
-      lines.push(...previewLines(analyzed.renderedDiff, options, theme, EDIT_DIFF_PREVIEW_LINES, "line"));
+      lines.push(analyzed.summary, ...analyzed.renderedDiff);
+      component.setLines(
+        lines,
+        gutter,
+        options.expanded
+          ? undefined
+          : collapseSpec(theme, 1, 0, EDIT_DIFF_PREVIEW_LINES, "line"),
+      );
     } else {
       lines.push(theme.fg("dim", "No changes"));
+      component.setLines(lines, gutter);
     }
-
-    component.setLines(lines, gutter);
     return component;
   },
 };
@@ -372,32 +379,45 @@ export const writeRenderers = {
     const pathDisplay = rawPath
       ? linkPath(theme.bold(displayPath(rawPath, context.cwd)), rawPath, context.cwd)
       : theme.bold("(unknown file)");
-    const lines: string[] = [
+    const head: string[] = [
       `Wrote ${theme.bold(String(numLines))} ${plural(numLines, "line")} to ${pathDisplay}`,
     ];
+    const bodyLines: string[] = [];
 
     if (!content) {
-      lines.push(theme.fg("dim", "(No content)"));
+      head.push(theme.fg("dim", "(No content)"));
     } else if (totalLines > 0) {
-      lines.push(
-        ...previewRenderedLines(
-          totalLines,
-          options,
-          theme,
-          WRITE_PREVIEW_LINES,
-          "line",
-          (count) =>
-            memoBy(
-              context.state,
-              "writeHighlight",
-              [rawLines, rawPath, themeKey(theme), count],
-              () => highlightContent(rawLines.slice(0, count).join("\n"), rawPath || null, theme),
+      // Collapsed, at most `WRITE_PREVIEW_LINES` logical lines can be visible
+      // (each line wraps to at least one row); highlight only those and leave
+      // the rest raw so a huge file is not highlighted just for row counting.
+      const highlightCount = options.expanded
+        ? totalLines
+        : Math.min(totalLines, WRITE_PREVIEW_LINES);
+      bodyLines.push(
+        ...memoBy(
+          context.state,
+          "writeHighlight",
+          [rawLines, rawPath, themeKey(theme), highlightCount],
+          () =>
+            highlightContent(
+              rawLines.slice(0, highlightCount).join("\n"),
+              rawPath || null,
+              theme,
             ),
         ),
       );
+      if (highlightCount < totalLines) {
+        bodyLines.push(...rawLines.slice(highlightCount, totalLines));
+      }
     }
 
-    component.setLines(lines, gutter);
+    component.setLines(
+      [...head, ...bodyLines],
+      gutter,
+      options.expanded
+        ? undefined
+        : collapseSpec(theme, head.length, 0, WRITE_PREVIEW_LINES, "line"),
+    );
     return component;
   },
 };
@@ -443,27 +463,36 @@ function renderListResult(
   if (pending) return pending;
 
   const { body, notice } = splitNotice(extractTextCached(result, context).trim());
-  const lines: string[] = [];
+  const head: string[] = [];
+  const bodyLines: string[] = [];
 
   if (!body || body === config.emptyBody) {
-    lines.push(theme.fg("dim", config.emptyText));
+    head.push(theme.fg("dim", config.emptyText));
   } else {
-    const items = body.split("\n").filter((line) => line.trim() !== "");
-    lines.push(config.countLine(items.length));
-    lines.push(
-      ...previewRawLines(items, options, theme, config.maxLines, config.noun, (line) =>
-        theme.fg("toolOutput", line),
-      ),
+    const styledItems = memoBy(context.state, "listItems", [body, themeKey(theme)], () =>
+      body
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => theme.fg("toolOutput", line)),
     );
+    head.push(config.countLine(styledItems.length));
+    bodyLines.push(...styledItems);
   }
 
   const warnings: string[] = [];
   if (notice) warnings.push(notice);
   else warnings.push(...config.warnings(result.details));
+  const tail: string[] = [];
   const warning = warningLine(theme, warnings);
-  if (warning) lines.push(warning);
+  if (warning) tail.push(warning);
 
-  component.setLines(lines, gutter);
+  component.setLines(
+    [...head, ...bodyLines, ...tail],
+    gutter,
+    options.expanded
+      ? undefined
+      : collapseSpec(theme, head.length, tail.length, config.maxLines, config.noun),
+  );
   return component;
 }
 

@@ -14,7 +14,7 @@ import {
   type ThemeColor,
 } from "@earendil-works/pi-coding-agent";
 import type { RenderContext, RenderOptions, RenderResult } from "./types.ts";
-import { getCallComponent, type ToolCallLine, type ToolResultBlock } from "./components.ts";
+import { getCallComponent, type CollapseSpec, type ToolCallLine, type ToolResultBlock } from "./components.ts";
 
 /** Claude Code's bullet glyph (`BLACK_CIRCLE` in `figures.ts`). */
 export const TOOL_BULLET = process.platform === "darwin" ? "⏺" : "●";
@@ -143,71 +143,46 @@ export function expandHint(
 }
 
 /**
- * Show at most `max` lines in collapsed mode. Claude Code shows one extra line
- * instead of a `+1 line` hint, so mirror that.
- *
- * `renderVisible` is only asked for the lines that end up on screen, so
- * callers can skip styling/highlighting lines hidden by the collapse.
+ * Collapse spec for a result block: `prefixLines` leading lines (summaries) and
+ * `suffixLines` trailing lines (warnings) are always shown, while the region
+ * between them is capped to `maxVisualLines` visual lines (wrapped rows
+ * counted). Expanded mode passes no spec at all.
  */
-export function previewRenderedLines(
-  total: number,
-  options: RenderOptions,
+export function collapseSpec(
   theme: Theme,
-  max: number,
-  singular: string,
-  renderVisible: (count: number) => string[],
-  pluralForm?: string,
-): string[] {
-  if (options.expanded || total <= max || total === max + 1) {
-    return renderVisible(total);
-  }
-  const hidden = total - max;
-  return [...renderVisible(max), expandHint(theme, hidden, plural(hidden, singular, pluralForm))];
-}
-
-/** `previewRenderedLines` for already-styled lines. */
-export function previewLines(
-  lines: string[],
-  options: RenderOptions,
-  theme: Theme,
-  max: number,
+  prefixLines: number,
+  suffixLines: number,
+  maxVisualLines: number,
   singular: string,
   pluralForm?: string,
-): string[] {
-  return previewRenderedLines(
-    lines.length,
-    options,
-    theme,
-    max,
-    singular,
-    (count) => lines.slice(0, count),
-    pluralForm,
-  );
+  action = "to expand",
+): CollapseSpec {
+  return {
+    prefixLines,
+    suffixLines,
+    maxVisualLines,
+    hint: (hidden) => expandHint(theme, hidden, plural(hidden, singular, pluralForm), action),
+    key: `${expandKey()}|${themeKey(theme)}|${singular}|${pluralForm ?? ""}|${action}`,
+  };
 }
 
-/** `previewRenderedLines` for raw lines styled on demand. */
-export function previewRawLines(
-  lines: string[],
-  options: RenderOptions,
+/**
+ * Style every line of a text block, memoized per tool row on the raw text and
+ * theme so streaming re-renders and expand toggles skip redundant work.
+ */
+export function styledBlock(
+  context: RenderContext,
+  slot: string,
+  text: string,
   theme: Theme,
-  max: number,
-  singular: string,
   style: (line: string) => string,
-  pluralForm?: string,
 ): string[] {
-  return previewRenderedLines(
-    lines.length,
-    options,
-    theme,
-    max,
-    singular,
-    (count) => {
-      const styled: string[] = [];
-      for (let i = 0; i < count; i++) styled.push(style(lines[i] ?? ""));
-      return styled;
-    },
-    pluralForm,
-  );
+  return memoBy(context.state, slot, [text, themeKey(theme)], () => {
+    const lines = text.split("\n");
+    const out: string[] = new Array(lines.length);
+    for (let i = 0; i < lines.length; i++) out[i] = style(lines[i] ?? "");
+    return out;
+  });
 }
 
 /**
@@ -365,18 +340,20 @@ export function pendingOrError(
     return component;
   }
   if (context.isError) {
-    component.setLines(errorResultLines(result, options, theme), gutter);
+    component.setLines(
+      errorResultLines(result, theme),
+      gutter,
+      options.expanded
+        ? undefined
+        : collapseSpec(theme, 0, 0, COLLAPSED_ERROR_LINES, "line", undefined, "to see all"),
+    );
     return component;
   }
   return null;
 }
 
 /** Claude Code's fallback error rendering: red text, truncated to 10 lines. */
-export function errorResultLines(
-  result: RenderResult,
-  options: RenderOptions,
-  theme: Theme,
-): string[] {
+export function errorResultLines(result: RenderResult, theme: Theme): string[] {
   const raw = extractText(result).trim();
   let message = raw;
   if (!message) {
@@ -384,14 +361,7 @@ export function errorResultLines(
   } else if (!/^(?:Error|Cancelled)\b/.test(message)) {
     message = `Error: ${message}`;
   }
-  const lines = message.split("\n");
-  const visible = options.expanded ? lines : lines.slice(0, COLLAPSED_ERROR_LINES);
-  const shown = visible.map((line) => theme.fg("error", line));
-  const remaining = lines.length - visible.length;
-  if (remaining > 0) {
-    shown.push(expandHint(theme, remaining, plural(remaining, "line"), "to see all"));
-  }
-  return shown;
+  return message.split("\n").map((line) => theme.fg("error", line));
 }
 
 /** Split pi's trailing `\n\n[...]` tool notice from the result body. */

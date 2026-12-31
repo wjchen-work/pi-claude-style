@@ -57,6 +57,31 @@ export class ToolCallLine implements Component {
 }
 
 /**
+ * How a result block collapses its middle region when it does not fit.
+ *
+ * The region between the leading `prefixLines` (summaries) and trailing
+ * `suffixLines` (warnings) is limited to `maxVisualLines` **visual** lines, so
+ * a single long line (minified JSON, long diff line, ...) wraps within the
+ * budget instead of filling the whole screen.
+ */
+export interface CollapseSpec {
+  /** Leading logical lines that are always shown. */
+  prefixLines: number;
+  /** Trailing logical lines that are always shown. */
+  suffixLines: number;
+  /** Maximum visual lines kept from the region between prefix and suffix. */
+  maxVisualLines: number;
+  /** Styled hint appended when visual lines are hidden. */
+  hint: (hidden: number) => string;
+  /** Identity of the hint text, so cached renders refresh when it changes. */
+  key: string;
+}
+
+function wrapResultLine(line: string, width: number): string[] {
+  return line === "" ? [""] : wrapTextWithAnsi(line, width);
+}
+
+/**
  * Result block: the first visual line carries Claude Code's `  ⎿  ` gutter,
  * every continuation line is indented to align with the content column.
  */
@@ -65,16 +90,25 @@ export class ToolResultBlock implements Component {
   private prefix = "";
   private indent = "";
   private prefixWidth = 0;
+  private collapse: CollapseSpec | undefined;
+  private collapseKey = "";
   private cachedWidth: number | undefined;
   private cachedLines: string[] | undefined;
 
-  setLines(lines: string[], prefix: string): void {
+  setLines(lines: string[], prefix: string, collapse?: CollapseSpec): void {
+    const collapseKey = collapse
+      ? `${collapse.prefixLines}|${collapse.suffixLines}|${collapse.maxVisualLines}|${collapse.key}`
+      : "";
     // Streaming re-renders often produce identical lines; keep the render cache.
-    if (this.prefix === prefix && sameLines(this.lines, lines)) return;
+    if (this.prefix === prefix && this.collapseKey === collapseKey && sameLines(this.lines, lines)) {
+      return;
+    }
     this.lines = lines;
     this.prefix = prefix;
     this.prefixWidth = visibleWidth(prefix);
     this.indent = " ".repeat(this.prefixWidth);
+    this.collapse = collapse;
+    this.collapseKey = collapseKey;
     this.cachedWidth = undefined;
     this.cachedLines = undefined;
   }
@@ -89,18 +123,55 @@ export class ToolResultBlock implements Component {
       return this.cachedLines;
     }
     const safeWidth = Math.max(1, width);
-    const prefixWidth = this.prefixWidth;
-    const indent = this.indent;
-    const bodyWidth = Math.max(1, safeWidth - prefixWidth);
-    const out: string[] = [];
+    const bodyWidth = Math.max(1, safeWidth - this.prefixWidth);
+    const rows: string[] = [];
+    const lines = this.lines;
+    const collapse = this.collapse;
 
-    for (let i = 0; i < this.lines.length; i++) {
-      const line = this.lines[i] ?? "";
-      const wrapped = line === "" ? [""] : wrapTextWithAnsi(line, bodyWidth);
-      for (let j = 0; j < wrapped.length; j++) {
-        const gutter = i === 0 && j === 0 ? this.prefix : indent;
-        out.push(gutter + (wrapped[j] ?? ""));
+    if (!collapse) {
+      for (const line of lines) rows.push(...wrapResultLine(line, bodyWidth));
+    } else {
+      const total = lines.length;
+      const prefixEnd = Math.min(collapse.prefixLines, total);
+      const suffixStart = Math.max(prefixEnd, total - collapse.suffixLines);
+
+      for (let i = 0; i < prefixEnd; i++) {
+        rows.push(...wrapResultLine(lines[i] ?? "", bodyWidth));
       }
+
+      const maxVisualLines = Math.max(0, collapse.maxVisualLines);
+      let shown = 0;
+      let hidden = 0;
+      let overflow: string | undefined;
+      for (let i = prefixEnd; i < suffixStart; i++) {
+        for (const row of wrapResultLine(lines[i] ?? "", bodyWidth)) {
+          if (shown < maxVisualLines) {
+            rows.push(row);
+            shown++;
+          } else {
+            if (hidden === 0) overflow = row;
+            hidden++;
+          }
+        }
+      }
+
+      if (hidden === 1 && overflow !== undefined) {
+        // Claude Code shows one extra line instead of a `+1 line` hint.
+        rows.push(overflow);
+      } else if (hidden > 0) {
+        rows.push(truncateToWidth(collapse.hint(hidden), bodyWidth, "…"));
+      }
+
+      for (let i = suffixStart; i < total; i++) {
+        rows.push(...wrapResultLine(lines[i] ?? "", bodyWidth));
+      }
+    }
+
+    const prefix = this.prefix;
+    const indent = this.indent;
+    const out: string[] = new Array(rows.length);
+    for (let i = 0; i < rows.length; i++) {
+      out[i] = (i === 0 ? prefix : indent) + (rows[i] ?? "");
     }
 
     this.cachedWidth = width;

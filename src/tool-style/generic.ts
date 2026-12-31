@@ -21,18 +21,19 @@ import type {
 import { getResultComponent } from "./components.ts";
 import {
   COLLAPSED_OUTPUT_LINES,
+  collapseSpec,
   expandKey,
   extractTextCached,
   hasImage,
   memoBy,
   pendingOrError,
   plural,
-  previewRawLines,
   resultGutter,
   runningResult,
   setCallLines,
   splitNotice,
   str,
+  styledBlock,
   truncatePreview,
   warningLine,
 } from "./format.ts";
@@ -131,32 +132,35 @@ export function createGenericRenderers(displayName: string) {
 
       const details = result.details as GenericDetails | undefined;
       const { body, notice } = splitNotice(extractTextCached(result, context).trim());
-      const lines: string[] = [];
+      const head: string[] = [];
+      const bodyLines: string[] = [];
 
       if (body) {
-        lines.push(
-          ...previewRawLines(
-            body.split("\n"),
-            options,
-            theme,
-            COLLAPSED_OUTPUT_LINES,
-            "line",
-            (line) => (line ? theme.fg("toolOutput", line) : ""),
+        bodyLines.push(
+          ...styledBlock(context, "genericBody", body, theme, (line) =>
+            line ? theme.fg("toolOutput", line) : "",
           ),
         );
       } else if (hasImage(result)) {
-        lines.push("Returned image");
+        head.push("Returned image");
       } else {
-        lines.push(theme.fg("dim", "(No output)"));
+        head.push(theme.fg("dim", "(No output)"));
       }
 
       const warnings: string[] = [];
       if (notice) warnings.push(notice);
       else if (details?.fullOutputPath) warnings.push(`Full output: ${details.fullOutputPath}`);
+      const tail: string[] = [];
       const warning = warningLine(theme, warnings);
-      if (warning) lines.push(warning);
+      if (warning) tail.push(warning);
 
-      component.setLines(lines, gutter);
+      component.setLines(
+        [...head, ...bodyLines, ...tail],
+        gutter,
+        options.expanded
+          ? undefined
+          : collapseSpec(theme, head.length, tail.length, COLLAPSED_OUTPUT_LINES, "line"),
+      );
       return component;
     },
   };
@@ -369,7 +373,9 @@ export const codemodeRenderers = {
     const failed = header?.[1] === "failed" || context.isError;
     const wallTime = header?.[2];
     const { body, notice } = splitNotice((header ? raw.slice(header[0].length) : raw).trim());
-    const lines: string[] = [];
+    const head: string[] = [];
+    const bodyLines: string[] = [];
+    const tail: string[] = [];
 
     const summary: string[] = [];
     if (wallTime !== undefined) {
@@ -385,35 +391,32 @@ export const codemodeRenderers = {
     if (failedCalls > 0) {
       summary.push(theme.fg("error", `${failedCalls} failed`));
     }
-    lines.push(summary.join(" · "));
-    lines.push(...skillLines(calls, theme, parsedFor));
-    lines.push(...nestedCallLines(calls, options, theme, parsedFor));
+    head.push(summary.join(" · "));
+    head.push(...skillLines(calls, theme, parsedFor));
+    head.push(...nestedCallLines(calls, options, theme, parsedFor));
 
     if (body) {
       const styleLine = failed
         ? (line: string) => (line ? theme.fg("error", line) : "")
         : (line: string) => (line ? theme.fg("toolOutput", line) : "");
-      lines.push(
-        ...previewRawLines(
-          body.split("\n"),
-          options,
-          theme,
-          COLLAPSED_OUTPUT_LINES,
-          "line",
-          styleLine,
-        ),
-      );
+      bodyLines.push(...styledBlock(context, "codemodeBody", body, theme, styleLine));
     } else if (!failed) {
-      lines.push(theme.fg("dim", "(No output)"));
+      head.push(theme.fg("dim", "(No output)"));
     }
 
     const warnings: string[] = [];
     if (notice) warnings.push(notice);
     else if (details?.fullOutputPath) warnings.push(`Full output: ${details.fullOutputPath}`);
     const warning = warningLine(theme, warnings);
-    if (warning) lines.push(warning);
+    if (warning) tail.push(warning);
 
-    component.setLines(lines, gutter);
+    component.setLines(
+      [...head, ...bodyLines, ...tail],
+      gutter,
+      options.expanded
+        ? undefined
+        : collapseSpec(theme, head.length, tail.length, COLLAPSED_OUTPUT_LINES, "line"),
+    );
     return component;
   },
 };
