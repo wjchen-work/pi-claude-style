@@ -1,0 +1,90 @@
+<div align="center">
+
+# pi-claude-style
+
+[English](./README.md) · [简体中文](./README.zh-CN.md)
+
+**为 pi 带来 Claude Code 风格的交互体验。**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![pi-package](https://img.shields.io/badge/pi--package-pi--claude--style-7c3aed)](https://pi.dev/packages)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)
+![No build step](https://img.shields.io/badge/build-none-success)
+
+</div>
+
+---
+
+> 🚧 开发中。
+
+## 功能
+
+- **Claude Code 风格思考内容展示** —— 展开时显示 `∴ Thinking…` 标题，内容缩进两格；
+  隐藏时显示 `∴ Thinking（当前快捷键 to expand）`。显隐仍由 pi 自带的
+  `hideThinkingBlock` 配置（`Ctrl+T`）控制。
+
+## 📦 安装
+
+```bash
+# 通过 HTTPS 从公共仓库安装（推荐）
+pi install https://github.com/wjchen-work/pi-claude-style
+
+# 项目级配置（而非用户全局）
+pi install -l https://github.com/wjchen-work/pi-claude-style
+
+# 从本地 checkout 安装（开发时常用）
+pi install /absolute/path/to/pi-claude-style
+```
+
+装好后，在 pi 里执行 `/reload`。本包是纯 TypeScript，pi 通过
+[jiti](https://github.com/unjs/jiti) 直接加载，**不需要构建步骤**。
+
+<details>
+<summary><strong>其它加载方式</strong>（一次性、符号链接）</summary>
+
+<br>
+
+**一次性，不安装：**
+
+```bash
+pi --extension ./index.ts
+```
+
+**项目级符号链接（开发）：**
+
+```bash
+ln -s "$(pwd)" /path/to/your/project/.pi/extensions/pi-claude-style
+```
+
+**全局符号链接：**
+
+```bash
+ln -s "$(pwd)" ~/.pi/agent/extensions/pi-claude-style
+```
+
+</details>
+
+---
+
+## 🛠️ 开发
+
+```bash
+npm install
+npm run check      # tsc --noEmit && eslint .
+npm run lint       # eslint .
+npm run lint:fix   # eslint . --fix
+```
+
+### 目录结构
+
+```
+.
+├── index.ts          # 扩展入口（registerTool / registerCommand / pi.on）
+└── src/              # 功能实现（按需添加）
+```
+
+---
+
+## 📄 许可
+
+MIT
