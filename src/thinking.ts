@@ -7,9 +7,9 @@
  * - Collapsed (thinking hidden): `∴ Thinking (ctrl+t to expand)`
  * - Expanded (thinking visible): `∴ Thinking…` header followed by the
  *   thinking Markdown, indented by two spaces.
- * - Only the latest thinking block is shown; earlier blocks are hidden
- *   entirely, mirroring Claude Code's transcript-mode `hideInTranscript`
- *   behavior.
+ * - Thinking content is shown only while it is being streamed; as soon as
+ *   the thinking block ends it is hidden entirely, mirroring Claude Code's
+ *   transcript-mode `hideInTranscript` behavior.
  *
  * Visibility itself stays under pi's built-in `hideThinkingBlock` setting
  * (`Ctrl+T` / `/settings`): when hidden, pi renders only the label (which we
@@ -53,8 +53,6 @@ export function getHiddenThinkingLabel(): string {
 
 /** A run of consecutive thinking blocks as pi renders it. */
 interface ThinkingRun {
-  /** Index of the run's first block within the message content. */
-  index: number;
   /** Exact Markdown pi hands to the `assistant-thinking` transformer. */
   markdown: string;
 }
@@ -78,7 +76,6 @@ function getLastThinkingRun(content: readonly unknown[]): ThinkingRun | null {
       continue;
     }
 
-    const start = i;
     const blocks: string[] = [];
     while (i < content.length) {
       const part = content[i];
@@ -93,7 +90,7 @@ function getLastThinkingRun(content: readonly unknown[]): ThinkingRun | null {
     }
 
     if (blocks.length > 0) {
-      last = { index: start, markdown: blocks.join("\n\n") };
+      last = { markdown: blocks.join("\n\n") };
     }
   }
 
@@ -101,20 +98,18 @@ function getLastThinkingRun(content: readonly unknown[]): ThinkingRun | null {
 }
 
 /**
- * Latest thinking run rendered in the transcript. pi's transformer API only
- * receives the Markdown text, so we track the newest run ourselves and match
- * rendered Markdown against it to hide older blocks.
+ * Thinking run currently on screen. pi's transformer API only receives the
+ * Markdown text, so we track the streaming run ourselves and match rendered
+ * Markdown against it: everything else is hidden.
  */
-let lastThinkingMarkdown: string | null = null;
-let lastThinkingKey: string | null = null;
-let assistantMessageSeq = 0;
+let visibleThinkingMarkdown: string | null = null;
 
 /**
  * Force pi to re-run the Markdown transformer for already rendered assistant
  * messages. pi caches rendered Markdown per component, so without this the
- * block that was visible until a new thinking run arrived would stay on
- * screen. Re-applying the hidden-thinking label makes pi rebuild every
- * assistant message's content components.
+ * block that was visible while streaming would stay on screen after it ends.
+ * Re-applying the hidden-thinking label makes pi rebuild every assistant
+ * message's content components.
  */
 function refreshAssistantMessages(ctx: ExtensionContext): void {
   try {
@@ -124,65 +119,36 @@ function refreshAssistantMessages(ctx: ExtensionContext): void {
   }
 }
 
-/** Track the newest thinking run of a live assistant message. */
-function observeAssistantContent(content: readonly unknown[], ctx: ExtensionContext): void {
+/** Show the streaming thinking run of a live assistant message. */
+function observeAssistantContent(content: readonly unknown[]): void {
   const run = getLastThinkingRun(content);
-  if (!run) {
-    return;
-  }
-
-  const key = `${assistantMessageSeq}:${run.index}`;
-  const isNewRun = key !== lastThinkingKey;
-  const hidesPrevious = lastThinkingMarkdown !== null && lastThinkingMarkdown !== run.markdown;
-
-  lastThinkingKey = key;
-  lastThinkingMarkdown = run.markdown;
-
-  if (isNewRun && hidesPrevious) {
-    refreshAssistantMessages(ctx);
+  if (run) {
+    visibleThinkingMarkdown = run.markdown;
   }
 }
 
-/** Rebuild the visibility state from the session branch (restore, tree, compaction). */
-function scanSessionForLastThinking(ctx: ExtensionContext): void {
-  let latest: string | null = null;
-
-  try {
-    for (const entry of ctx.sessionManager.buildContextEntries()) {
-      if (entry.type !== "message" || entry.message.role !== "assistant") {
-        continue;
-      }
-      const content: unknown = entry.message.content;
-      if (!Array.isArray(content)) {
-        continue;
-      }
-      const run = getLastThinkingRun(content);
-      if (run) {
-        latest = run.markdown;
-      }
-    }
-  } catch {
-    // Session entries are unavailable in some modes; keep the current state.
+/** Hide the thinking run on screen as soon as it ends. */
+function hideVisibleThinking(ctx: ExtensionContext): void {
+  if (visibleThinkingMarkdown === null) {
     return;
   }
-
-  lastThinkingMarkdown = latest;
-  lastThinkingKey = null;
+  visibleThinkingMarkdown = null;
+  refreshAssistantMessages(ctx);
 }
 
-/** Whether a rendered thinking run is the newest one and should stay visible. */
-function isLatestThinkingMarkdown(markdown: string): boolean {
-  if (lastThinkingMarkdown === null) {
-    return true;
+/** Whether a rendered thinking run is the streaming one and should stay visible. */
+function isVisibleThinkingMarkdown(markdown: string): boolean {
+  if (visibleThinkingMarkdown === null) {
+    return false;
   }
-  return markdown.trim() === lastThinkingMarkdown;
+  return markdown.trim() === visibleThinkingMarkdown;
 }
 
 /**
- * Add Claude Code's expanded thinking header and indentation to the latest
- * run of thinking blocks; older runs are hidden entirely. Idempotent: pi may
- * call the transformer on every render with the original Markdown, but never
- * double-prefix if it already ran.
+ * Add Claude Code's expanded thinking header and indentation to the
+ * thinking run that is still streaming; finished runs are hidden entirely.
+ * Idempotent: pi may call the transformer on every render with the original
+ * Markdown, but never double-prefix if it already ran.
  */
 export function formatThinkingMarkdown(markdown: string): string {
   if (!markdown.trim()) {
@@ -193,7 +159,7 @@ export function formatThinkingMarkdown(markdown: string): string {
     return markdown;
   }
 
-  if (!isLatestThinkingMarkdown(markdown)) {
+  if (!isVisibleThinkingMarkdown(markdown)) {
     return "";
   }
 
@@ -212,32 +178,33 @@ function applyHiddenThinkingLabel(ctx: ExtensionContext): void {
 export function registerThinkingDisplay(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, ctx) => {
     applyHiddenThinkingLabel(ctx);
-    scanSessionForLastThinking(ctx);
+    visibleThinkingMarkdown = null;
   });
 
-  pi.on("session_tree", async (_event, ctx) => {
-    scanSessionForLastThinking(ctx);
+  pi.on("session_tree", async () => {
+    visibleThinkingMarkdown = null;
   });
 
-  pi.on("session_compact", async (_event, ctx) => {
-    scanSessionForLastThinking(ctx);
-  });
-
-  pi.on("message_start", (event) => {
-    if (event.message.role === "assistant") {
-      assistantMessageSeq++;
-    }
+  pi.on("session_compact", async () => {
+    visibleThinkingMarkdown = null;
   });
 
   pi.on("message_update", (event, ctx) => {
-    if (event.message.role === "assistant") {
-      observeAssistantContent(event.message.content, ctx);
+    if (event.message.role !== "assistant") {
+      return;
+    }
+
+    const update = event.assistantMessageEvent;
+    if (update.type === "thinking_start" || update.type === "thinking_delta") {
+      observeAssistantContent(event.message.content);
+    } else if (update.type === "thinking_end") {
+      hideVisibleThinking(ctx);
     }
   });
 
   pi.on("message_end", (event, ctx) => {
     if (event.message.role === "assistant") {
-      observeAssistantContent(event.message.content, ctx);
+      hideVisibleThinking(ctx);
     }
   });
 }
