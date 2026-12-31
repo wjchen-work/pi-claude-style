@@ -38,22 +38,32 @@ import {
 type SlotRenderers = Required<Pick<ToolRenderers, "renderCall" | "renderResult">>;
 
 /** Renderers for pi's built-in tools, keyed by tool name. */
-function builtInRenderers(): Record<string, SlotRenderers> {
-  return {
-    read: { renderCall: renderReadCall, renderResult: renderReadResult },
-    bash: createShellRenderers("Bash"),
-    powershell: createShellRenderers("PowerShell"),
-    edit: editRenderers,
-    write: writeRenderers,
-    grep: { renderCall: renderGrepCall, renderResult: renderGrepResult },
-    find: { renderCall: renderFindCall, renderResult: renderFindResult },
-    ls: { renderCall: renderLsCall, renderResult: renderLsResult },
-  };
+const builtIns: Record<string, SlotRenderers> = {
+  read: { renderCall: renderReadCall, renderResult: renderReadResult },
+  bash: createShellRenderers("Bash"),
+  powershell: createShellRenderers("PowerShell"),
+  edit: editRenderers,
+  write: writeRenderers,
+  grep: { renderCall: renderGrepCall, renderResult: renderGrepResult },
+  find: { renderCall: renderFindCall, renderResult: renderFindResult },
+  ls: { renderCall: renderLsCall, renderResult: renderLsResult },
+};
+
+type GenericRenderers = ReturnType<typeof createGenericRenderers>;
+
+/** Generic renderers cached per tool name; the resolver runs on every render. */
+const genericRenderersCache = new Map<string, GenericRenderers>();
+
+function genericRenderersFor(toolName: string): GenericRenderers {
+  let renderers = genericRenderersCache.get(toolName);
+  if (!renderers) {
+    renderers = createGenericRenderers(displayToolName(toolName));
+    genericRenderersCache.set(toolName, renderers);
+  }
+  return renderers;
 }
 
 export function registerToolStyle(pi: ExtensionAPI): void {
-  const builtIns = builtInRenderers();
-
   pi.registerToolRenderer((toolName, next) => {
     const base = next();
 
@@ -64,7 +74,7 @@ export function registerToolStyle(pi: ExtensionAPI): void {
       (toolName === "codemode"
         ? codemodeRenderers
         : toolName.startsWith("mcp__")
-          ? createGenericRenderers(displayToolName(toolName))
+          ? genericRenderersFor(toolName)
           : undefined);
     if (dedicated) {
       return { ...base, renderShell: "self", ...dedicated };
@@ -80,7 +90,7 @@ export function registerToolStyle(pi: ExtensionAPI): void {
     return {
       ...base,
       renderShell: "self",
-      ...createGenericRenderers(displayToolName(toolName)),
+      ...genericRenderersFor(toolName),
     };
   });
 }

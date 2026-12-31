@@ -25,9 +25,8 @@ import {
   expandKey,
   extractText,
   hasImage,
-  outputLines,
   plural,
-  previewLines,
+  previewRawLines,
   resultGutter,
   runningResult,
   setCallLines,
@@ -138,7 +137,14 @@ export function createGenericRenderers(displayName: string) {
 
       if (body) {
         lines.push(
-          ...previewLines(outputLines(body, theme), options, theme, COLLAPSED_OUTPUT_LINES, "line"),
+          ...previewRawLines(
+            body.split("\n"),
+            options,
+            theme,
+            COLLAPSED_OUTPUT_LINES,
+            "line",
+            (line) => (line ? theme.fg("toolOutput", line) : ""),
+          ),
         );
       } else if (hasImage(result)) {
         lines.push("Returned image");
@@ -387,10 +393,19 @@ export const codemodeRenderers = {
     lines.push(...nestedCallLines(calls, options, theme));
 
     if (body) {
-      const styled = failed
-        ? body.split("\n").map((line) => (line ? theme.fg("error", line) : ""))
-        : outputLines(body, theme);
-      lines.push(...previewLines(styled, options, theme, COLLAPSED_OUTPUT_LINES, "line"));
+      const styleLine = failed
+        ? (line: string) => (line ? theme.fg("error", line) : "")
+        : (line: string) => (line ? theme.fg("toolOutput", line) : "");
+      lines.push(
+        ...previewRawLines(
+          body.split("\n"),
+          options,
+          theme,
+          COLLAPSED_OUTPUT_LINES,
+          "line",
+          styleLine,
+        ),
+      );
     } else if (!failed) {
       lines.push(theme.fg("dim", "(No output)"));
     }

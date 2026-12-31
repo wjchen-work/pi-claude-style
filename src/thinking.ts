@@ -65,19 +65,21 @@ function isThinkingPart(part: unknown): part is { type: "thinking"; thinking?: s
  * Find the last run of consecutive thinking blocks in a message's content,
  * mirroring how pi groups them for rendering: each block is trimmed, empty
  * blocks are skipped, and the run is joined with a blank line.
+ *
+ * Scans from the end so the streaming run (usually the trailing blocks) is
+ * found without walking the whole message on every delta.
  */
 function getLastThinkingRun(content: readonly unknown[]): ThinkingRun | null {
-  let last: ThinkingRun | null = null;
-  let i = 0;
+  let i = content.length - 1;
 
-  while (i < content.length) {
+  while (i >= 0) {
     if (!isThinkingPart(content[i])) {
-      i++;
+      i--;
       continue;
     }
 
     const blocks: string[] = [];
-    while (i < content.length) {
+    while (i >= 0) {
       const part = content[i];
       if (!isThinkingPart(part)) {
         break;
@@ -86,15 +88,15 @@ function getLastThinkingRun(content: readonly unknown[]): ThinkingRun | null {
       if (thinking) {
         blocks.push(thinking);
       }
-      i++;
+      i--;
     }
 
     if (blocks.length > 0) {
-      last = { markdown: blocks.join("\n\n") };
+      return { markdown: blocks.reverse().join("\n\n") };
     }
   }
 
-  return last;
+  return null;
 }
 
 /**

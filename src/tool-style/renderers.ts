@@ -49,6 +49,8 @@ import {
   pathArg,
   plural,
   previewLines,
+  previewRawLines,
+  previewRenderedLines,
   outputLines,
   resultGutter,
   runningResult,
@@ -235,12 +237,13 @@ export function createShellRenderers(toolName: string) {
         lines.push(theme.fg("dim", "(No output)"));
       } else {
         lines.push(
-          ...previewLines(
-            outputLines(body, theme),
+          ...previewRawLines(
+            body.split("\n"),
             options,
             theme,
             COLLAPSED_OUTPUT_LINES,
             "line",
+            (line) => (line ? theme.fg("toolOutput", line) : ""),
           ),
         );
       }
@@ -392,8 +395,22 @@ export const writeRenderers = {
     if (!content) {
       lines.push(theme.fg("dim", "(No content)"));
     } else {
-      const rendered = trimTrailingEmptyLines(highlightContent(content, rawPath || null, theme));
-      lines.push(...previewLines(rendered, options, theme, WRITE_PREVIEW_LINES, "line"));
+      const rawLines = content.replace(/\r/g, "").replace(/\t/g, "   ").split("\n");
+      let totalLines = rawLines.length;
+      while (totalLines > 0 && rawLines[totalLines - 1] === "") totalLines--;
+      if (totalLines > 0) {
+        lines.push(
+          ...previewRenderedLines(
+            totalLines,
+            options,
+            theme,
+            WRITE_PREVIEW_LINES,
+            "line",
+            (count) =>
+              highlightContent(rawLines.slice(0, count).join("\n"), rawPath || null, theme),
+          ),
+        );
+      }
     }
 
     component.setLines(lines, gutter);
@@ -450,7 +467,9 @@ export function renderGrepResult(
     const matches = body.split("\n").filter((line) => line.trim() !== "");
     lines.push(`Found ${theme.bold(String(matches.length))} ${plural(matches.length, "line")}`);
     lines.push(
-      ...previewLines(outputLines(matches.join("\n"), theme), options, theme, SEARCH_PREVIEW_LINES, "line"),
+      ...previewRawLines(matches, options, theme, SEARCH_PREVIEW_LINES, "line", (line) =>
+        theme.fg("toolOutput", line),
+      ),
     );
   }
 
@@ -511,7 +530,9 @@ export function renderFindResult(
     const files = body.split("\n").filter((line) => line.trim() !== "");
     lines.push(`Found ${theme.bold(String(files.length))} ${plural(files.length, "file")}`);
     lines.push(
-      ...previewLines(outputLines(files.join("\n"), theme), options, theme, SEARCH_PREVIEW_LINES, "file"),
+      ...previewRawLines(files, options, theme, SEARCH_PREVIEW_LINES, "file", (line) =>
+        theme.fg("toolOutput", line),
+      ),
     );
   }
 
@@ -572,7 +593,9 @@ export function renderLsResult(
       `Listed ${theme.bold(String(entries.length))} ${plural(entries.length, "entry", "entries")}`,
     );
     lines.push(
-      ...previewLines(outputLines(entries.join("\n"), theme), options, theme, LIST_PREVIEW_LINES, "line"),
+      ...previewRawLines(entries, options, theme, LIST_PREVIEW_LINES, "line", (line) =>
+        theme.fg("toolOutput", line),
+      ),
     );
   }
 

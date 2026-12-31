@@ -88,7 +88,27 @@ export function expandHint(
 /**
  * Show at most `max` lines in collapsed mode. Claude Code shows one extra line
  * instead of a `+1 line` hint, so mirror that.
+ *
+ * `renderVisible` is only asked for the lines that end up on screen, so
+ * callers can skip styling/highlighting lines hidden by the collapse.
  */
+export function previewRenderedLines(
+  total: number,
+  options: RenderOptions,
+  theme: Theme,
+  max: number,
+  singular: string,
+  renderVisible: (count: number) => string[],
+  pluralForm?: string,
+): string[] {
+  if (options.expanded || total <= max || total === max + 1) {
+    return renderVisible(total);
+  }
+  const hidden = total - max;
+  return [...renderVisible(max), expandHint(theme, hidden, plural(hidden, singular, pluralForm))];
+}
+
+/** `previewRenderedLines` for already-styled lines. */
 export function previewLines(
   lines: string[],
   options: RenderOptions,
@@ -97,15 +117,36 @@ export function previewLines(
   singular: string,
   pluralForm?: string,
 ): string[] {
-  if (options.expanded || lines.length <= max) {
-    return lines;
-  }
-  if (lines.length === max + 1) {
-    return lines;
-  }
-  const shown = lines.slice(0, max);
-  const hidden = lines.length - max;
-  return [...shown, expandHint(theme, hidden, plural(hidden, singular, pluralForm))];
+  return previewRenderedLines(
+    lines.length,
+    options,
+    theme,
+    max,
+    singular,
+    (count) => lines.slice(0, count),
+    pluralForm,
+  );
+}
+
+/** `previewRenderedLines` for raw lines styled on demand. */
+export function previewRawLines(
+  lines: string[],
+  options: RenderOptions,
+  theme: Theme,
+  max: number,
+  singular: string,
+  style: (line: string) => string,
+  pluralForm?: string,
+): string[] {
+  return previewRenderedLines(
+    lines.length,
+    options,
+    theme,
+    max,
+    singular,
+    (count) => lines.slice(0, count).map(style),
+    pluralForm,
+  );
 }
 
 /**
