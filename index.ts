@@ -15,11 +15,13 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerCommands } from "./extensions/commands/index.ts";
+import { registerPermissions } from "./extensions/permissions/index.ts";
 import { registerRendering } from "./extensions/rendering/index.ts";
 import { registerTools } from "./extensions/tools/index.ts";
 
 export default function claudeStyleExtension(pi: ExtensionAPI) {
   registerCommands(pi);
   registerTools(pi);
+  registerPermissions(pi);
   registerRendering(pi);
 }

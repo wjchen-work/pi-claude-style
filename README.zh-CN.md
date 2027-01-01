@@ -82,6 +82,28 @@
   编辑器上方：`/btw <问题>` 标题、加载时的旋转动画与 `Answering...`、Markdown
   渲染；上下方向键滚动答案，空格、回车或 Esc 关闭。提问时会裁掉末尾未完成的
   工具调用，因此主代理执行任务期间也可以使用；请求复用当前会话的提示缓存参数。
+- **Claude Code 风格 `WebFetch` 工具** —— 注册 `WebFetch` 工具（`url`、`prompt`），
+  移植自 Claude Code 的 `WebFetchTool`：URL 校验与 HTTP→HTTPS 升级、手动同主机重定向
+  （跨主机重定向返回给模型并提示重新请求）、HTML→Markdown 转换、二进制响应保存到临时
+  文件、15 分钟自动清理缓存，以及用当前会话模型做一次隔离的补全调用以应用 `prompt`
+  （无可用模型时回退为截断后的 Markdown）。结果按 `● WebFetch(url)` 与
+  `Received 12.3KB (200 OK)` 渲染，展开时显示提取结果。为防 SSRF，拒绝环回/内网地址、
+  带凭据 URL 与单标签主机名。
+- **Claude Code 风格权限/只读保护** —— 通过 `tool_call` 钩子为 `bash`/`powershell`
+  （含本包的 `local_bash` 替换工具）强制会话权限模式：`ask`（默认，确认所有非只读
+  命令）、`read-only`（阻止非只读命令）、`accept-edits`（自动允许 Claude Code 的
+  文件系统编辑命令：`mkdir`、`touch`、`rm`、`rmdir`、`mv`、`cp`、`sed`）、`bypass`。
+  只读判定 fail-closed，移植自 Claude Code 的 `readOnlyValidation` /
+  `readOnlyCommandValidation`（精选命令与参数白名单、`git`/`gh` 只读子命令，禁止 shell
+  展开/通配符/命令替换/写文件重定向）。破坏性模式警告（`git reset --hard`、
+  `git push --force`、`rm -rf`、`DROP TABLE`、`kubectl delete`、`terraform destroy` 等）、
+  危险删除路径检查（根目录、家目录、根目录一级子目录、盘符根）、写入路径检查
+  （git 内部路径、凭据路径、工作目录之外）与 Windows UNC 路径检测均取自 Claude Code 的
+  Bash 校验器，在确认对话框中展示（即使在 `accept-edits` 下也会要求确认）。
+  非预批准域名的 `WebFetch` 每会话确认一次；`read-only` 模式允许只读的 `WebFetch`。
+  使用 `/permissions` 查看或切换模式（`/permissions ask`、`read-only`、`accept-edits`、
+  `bypass`）；模式持久化在当前会话分支上并在非 `ask` 时显示于状态栏。print/JSON 等
+  非交互模式下 `ask` 保持 pi 默认行为，显式限制模式在无法弹窗时失败关闭。
 - **Claude Code 主题配色** —— 随包提供四套 pi 主题：`claude-code-dark`、
   `claude-code-light`、`claude-code-dark-ansi`、`claude-code-light-ansi`。
   真彩色与 256 色终端使用常规主题，16 色终端使用对应的 `*-ansi` 主题
@@ -168,10 +190,19 @@ npm run lint:fix   # eslint . --fix
     ├── commands/     # 斜杠指令（registerCommand）
     │   ├── btw/      # Claude Code 风格 /btw 侧边提问（注册 + 逻辑 + UI）
     │   ├── exit.ts   # /exit 别名
+    │   ├── permissions.ts  # /permissions 权限模式命令
     │   └── tasks.ts  # /tasks 与 /bashes
+    ├── permissions/  # tool_call 权限/只读保护
+    │   ├── shell.ts  # shell 分词与分段解析（fail-closed）
+    │   ├── readonly.ts  # 只读命令/参数白名单
+    │   ├── danger.ts  # 破坏性模式、危险/写入路径、UNC 检测
+    │   ├── classify.ts  # shell 分类汇总
+    │   ├── guard.ts  # 权限模式决策与确认对话框
+    │   └── runtime.ts  # 分支感知的模式状态与 /permissions 运行时
     ├── tools/        # 工具与工具渲染（registerTool / registerToolRenderer）
     │   ├── ask-user-question/  # AskUserQuestion 工具、交互对话框与结果渲染
     │   ├── todo-write/         # TodoWrite 工具、分支状态、任务列表渲染与编辑器上方小组件
+    │   ├── web-fetch/  # WebFetch 工具：抓取/重定向/缓存、HTML→Markdown、渲染
     │   ├── tasks/    # 后台任务框架 + local_bash（bash / TaskOutput / TaskStop）
     │   │   └── local-shell/  # bash 工具、shell 进程任务、命令语义/分类与图片输出
     │   └── tool-style/  # Claude Code 风格工具调用/结果渲染

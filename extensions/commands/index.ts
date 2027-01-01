@@ -8,10 +8,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerBtwCommand } from "./btw/index.ts";
 import { registerExitCommand } from "./exit.ts";
+import { registerPermissionsCommand } from "./permissions.ts";
 import { registerTasksCommand } from "./tasks.ts";
 
 export function registerCommands(pi: ExtensionAPI): void {
   registerBtwCommand(pi);
   registerExitCommand(pi);
+  registerPermissionsCommand(pi);
   registerTasksCommand(pi);
 }

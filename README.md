@@ -100,6 +100,39 @@ Claude Code style behaviors to pi.
   answer, and Space, Enter, or Escape dismiss it. Trailing incomplete tool
   activity is trimmed so the question can be asked while the main agent is
   working, and the request reuses the session prompt-cache parameters.
+- **Claude Code style `WebFetch` tool** — registers the `WebFetch` tool
+  (`url`, `prompt`), ported from Claude Code's `WebFetchTool`: URL validation
+  and HTTP→HTTPS upgrade, manual same-host redirect handling (cross-host
+  redirects are reported to the model with a follow-up request), HTML→Markdown
+  conversion, binary responses saved to a temp file, a self-cleaning
+  15-minute cache, and an isolated completion call on the session model to
+  apply the prompt (falling back to the truncated Markdown when no model is
+  available). Results render as `● WebFetch(url)` with
+  `Received 12.3KB (200 OK)` and the extracted content when expanded.
+  Loopback/private hosts, credential-bearing URLs and non-public hostnames
+  are rejected to avoid SSRF.
+- **Claude Code style permission / read-only guard** — hooks `tool_call` to
+  enforce a session permission mode for `bash`/`powershell` (including the
+  `local_bash` replacement): `ask` (default — confirm anything that is not
+  read-only), `read-only` (block non-read-only commands), `accept-edits`
+  (auto-allow Claude Code's filesystem edit commands: `mkdir`, `touch`, `rm`,
+  `rmdir`, `mv`, `cp`, `sed`), and `bypass`. Read-only classification is
+  fail-closed and adapted from Claude Code's `readOnlyValidation` /
+  `readOnlyCommandValidation` (curated command and flag allowlists, `git`/`gh`
+  read subcommands, no shell expansion/globs/substitution/output redirection).
+  Destructive pattern warnings (`git reset --hard`, `git push --force`,
+  `rm -rf`, `DROP TABLE`, `kubectl delete`, `terraform destroy`, ...),
+  dangerous-removal path checks (root, home, root children, drive roots),
+  write-path checks (git internals, credentials paths, outside the working
+  directory) and Windows UNC path detection come from Claude Code's bash
+  validators and are shown in the confirmation dialog (forcing confirmation
+  even in `accept-edits`). Non-preapproved `WebFetch` domains are confirmed
+  once per session; `read-only` mode allows the read-only `WebFetch` tool.
+  Use `/permissions` to show or change the mode (`/permissions ask`,
+  `read-only`, `accept-edits`, `bypass`); the mode is persisted on the active
+  session branch and shown in the footer when not `ask`. Non-interactive
+  (print/JSON) runs keep pi's default behavior in `ask` mode, while explicit
+  restrictive modes fail closed when they need a dialog.
 - **Claude Code themes** — the package ships four pi themes derived from
   Claude Code's palette: `claude-code-dark`, `claude-code-light`,
   `claude-code-dark-ansi`, and `claude-code-light-ansi`. Use the regular
@@ -188,10 +221,19 @@ npm run lint:fix   # eslint . --fix
     ├── commands/     # slash commands (registerCommand)
     │   ├── btw/      # Claude Code style /btw side question (registration + core + UI)
     │   ├── exit.ts   # /exit alias
+    │   ├── permissions.ts  # /permissions permission mode command
     │   └── tasks.ts  # /tasks and /bashes
+    ├── permissions/  # tool_call permission / read-only guard
+    │   ├── shell.ts  # shell tokenizer/segment parser (fail-closed)
+    │   ├── readonly.ts  # read-only command/flag allowlists
+    │   ├── danger.ts  # destructive patterns, dangerous/write paths, UNC
+    │   ├── classify.ts  # combined shell classification
+    │   ├── guard.ts  # permission mode decisions and confirmation dialog
+    │   └── runtime.ts  # branch-aware mode state and /permissions runtime
     ├── tools/        # tools and tool rendering (registerTool / registerToolRenderer)
     │   ├── ask-user-question/  # AskUserQuestion tool, interactive dialog and renderers
     │   ├── todo-write/         # TodoWrite tool, branch state, task renderer and editor widget
+    │   ├── web-fetch/  # WebFetch tool: fetch/redirect/cache, HTML->Markdown, renderers
     │   ├── tasks/    # background task framework + local_bash (bash / TaskOutput / TaskStop)
     │   │   └── local-shell/  # bash tool, shell jobs, command semantics/classification and image output
     │   └── tool-style/  # Claude Code style tool call/result rendering
