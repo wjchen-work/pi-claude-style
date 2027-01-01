@@ -7,7 +7,7 @@
  * - Only the latest thinking run is shown; earlier runs stay hidden.
  * - Expanded thinking shows a `∴ Thinking…` header followed by the thinking
  *   Markdown, indented by two spaces. Long thinking chains roll to the last
- *   five non-empty lines.
+ *   five terminal rows, wrapping long lines at the current viewport width.
  * - Once the assistant message containing the thinking run ends, the block
  *   stays visible for 30 seconds, then hides.
  * - The same rules apply whether pi's `hideThinkingBlock` setting is on or
@@ -19,6 +19,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as piCodingAgent from "@earendil-works/pi-coding-agent";
 import { keyText } from "@earendil-works/pi-coding-agent";
+import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 /** Base label used by Claude Code's `AssistantThinkingMessage`. */
 const THINKING_LABEL = "∴ Thinking";
@@ -32,8 +33,8 @@ const THINKING_INDENT = "  ";
 /** Keep finished thinking on screen for 30 seconds, like Claude Code. */
 const THINKING_LINGER_MS = 30_000;
 
-/** Rolling thinking preview shows only the last five lines. */
-const MAX_THINKING_LINES = 5;
+/** Rolling thinking preview shows only the last five terminal rows. */
+const MAX_THINKING_ROWS = 5;
 
 /** pi's default binding for `app.thinking.toggle`, used if it cannot be read. */
 const FALLBACK_TOGGLE_KEY = "ctrl+t";
@@ -209,35 +210,50 @@ function isVisibleThinkingMarkdown(markdown: string): boolean {
 
 /**
  * Add Claude Code's expanded thinking header and indentation to the latest
- * thinking run, showing only its last five non-empty lines; all other runs
+ * thinking run, showing only its last five terminal rows; all other runs
  * are hidden entirely.
  */
 let cachedInput: string | null = null;
 let cachedVisible: string | null = null;
+let cachedWidth = -1;
 let cachedOutput = "";
 
-export function formatThinkingMarkdown(markdown: string): string {
+export function formatThinkingMarkdown(markdown: string, availableWidth: number): string {
   // The same Markdown is transformed on every render; memoize the last result.
-  if (markdown === cachedInput && visibleThinkingMarkdown === cachedVisible) {
+  if (
+    markdown === cachedInput &&
+    visibleThinkingMarkdown === cachedVisible &&
+    availableWidth === cachedWidth
+  ) {
     return cachedOutput;
   }
-  const output = renderThinkingMarkdown(markdown);
+  const output = renderThinkingMarkdown(markdown, availableWidth);
   cachedInput = markdown;
   cachedVisible = visibleThinkingMarkdown;
+  cachedWidth = availableWidth;
   cachedOutput = output;
   return output;
 }
 
-/** Trailing non-empty lines of the thinking run, capped at the preview size. */
-function tailLines(markdown: string): string[] {
+/**
+ * Trailing non-empty rows of the thinking run, wrapping long lines to the
+ * terminal width before capping so tall wrapped lines cannot push the
+ * preview past the row budget.
+ */
+function tailRows(markdown: string, availableWidth: number): string[] {
   const lines = markdown
     .split("\n")
     .map((line) => line.replace(/\s+$/, ""))
     .filter((line) => line.trim().length > 0);
-  return lines.slice(-MAX_THINKING_LINES);
+  const bodyWidth = Math.max(1, availableWidth - THINKING_INDENT.length);
+  const rows: string[] = [];
+  for (const line of lines) {
+    rows.push(...wrapTextWithAnsi(line, bodyWidth));
+  }
+  return rows.slice(-MAX_THINKING_ROWS);
 }
 
-function renderThinkingMarkdown(markdown: string): string {
+function renderThinkingMarkdown(markdown: string, availableWidth: number): string {
   if (!markdown.trim()) {
     return markdown;
   }
@@ -246,12 +262,12 @@ function renderThinkingMarkdown(markdown: string): string {
     return "";
   }
 
-  const lines = tailLines(markdown);
-  if (lines.length === 0) {
+  const rows = tailRows(markdown, availableWidth);
+  if (rows.length === 0) {
     return "";
   }
 
-  const indented = lines.map((line) => `${THINKING_INDENT}${line}`).join("\n");
+  const indented = rows.map((row) => `${THINKING_INDENT}${row}`).join("\n");
 
   return `${THINKING_HEADER}\n\n${indented}`;
 }

@@ -10,10 +10,10 @@ import { formatThinkingMarkdown } from "./thinking.ts";
 import { formatUserMarkdown } from "./user-style.ts";
 
 export function registerMarkdownTransforms(pi: ExtensionAPI): void {
-  pi.registerMarkdownTransformer((markdown, { messageType }) => {
+  pi.registerMarkdownTransformer((markdown, { messageType, availableWidth }) => {
     switch (messageType) {
       case "assistant-thinking":
-        return formatThinkingMarkdown(markdown);
+        return formatThinkingMarkdown(markdown, availableWidth);
       case "user":
         return formatUserMarkdown(markdown);
       default:
