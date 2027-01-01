@@ -33,6 +33,14 @@ Claude Code style behaviors to pi.
   `Successfully loaded skill`), and the timing summary, and generic tools show
   `key: value` argument summaries. Tools from other extensions that draw
   themselves keep their own renderers.
+- **Claude Code style `/btw` side questions** — `/btw <question>` asks a
+  quick side question about the current conversation on the active model
+  without interrupting the main agent or adding anything to the transcript.
+  The answer appears above the editor with a `/btw <question>` header, a
+  spinner while `Answering...`, and Markdown rendering; Up/Down scroll the
+  answer, and Space, Enter, or Escape dismiss it. Trailing incomplete tool
+  activity is trimmed so the question can be asked while the main agent is
+  working, and the request reuses the session prompt-cache parameters.
 - **Claude Code themes** — the package ships four pi themes derived from
   Claude Code's palette: `claude-code-dark`, `claude-code-light`,
   `claude-code-dark-ansi`, and `claude-code-light-ansi`. Use the regular
@@ -118,6 +126,7 @@ npm run lint:fix   # eslint . --fix
 ├── index.ts          # extension entry point (registerTool / registerCommand / pi.on)
 ├── themes/           # Claude Code pi themes (dark / light / *-ansi)
 └── extensions/       # feature implementation (add as needed)
+    ├── btw/          # Claude Code style /btw side question
     ├── markdown.ts    # shared Markdown transformer dispatch
     ├── thinking.ts   # Claude Code style thinking display
     └── tool-style/   # Claude Code style tool call/result rendering

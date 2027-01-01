@@ -37,6 +37,11 @@
   嵌套 `read` 读取 `SKILL.md` 时显示为 `Skill(名称)` 并追加
   `Successfully loaded skill`）与耗时摘要；通用工具以 `key: value` 摘要参数。
   其他扩展自带渲染器的工具保持其原有样式。
+- **Claude Code 风格 `/btw` 侧边提问** —— 通过 `/btw <问题>` 在当前对话基础上
+  向当前模型提出一个快速问题，不打断主对话，也不会写入对话记录。答案显示在
+  编辑器上方：`/btw <问题>` 标题、加载时的旋转动画与 `Answering...`、Markdown
+  渲染；上下方向键滚动答案，空格、回车或 Esc 关闭。提问时会裁掉末尾未完成的
+  工具调用，因此主代理执行任务期间也可以使用；请求复用当前会话的提示缓存参数。
 - **Claude Code 主题配色** —— 随包提供四套 pi 主题：`claude-code-dark`、
   `claude-code-light`、`claude-code-dark-ansi`、`claude-code-light-ansi`。
   真彩色与 256 色终端使用常规主题，16 色终端使用对应的 `*-ansi` 主题
@@ -120,6 +125,7 @@ npm run lint:fix   # eslint . --fix
 ├── index.ts          # 扩展入口（registerTool / registerCommand / pi.on）
 ├── themes/           # Claude Code pi 主题（dark / light / *-ansi）
 └── extensions/       # 功能实现（按需添加）
+    ├── btw/          # Claude Code 风格 /btw 侧边提问
     ├── markdown.ts   # 共享 Markdown 转换器分发
     ├── thinking.ts   # Claude Code 风格思考内容展示
     └── tool-style/   # Claude Code 风格工具调用/结果渲染

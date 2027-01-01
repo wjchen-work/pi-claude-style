@@ -13,11 +13,13 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerBtwCommand } from "./extensions/btw/index.ts";
 import { registerMarkdownTransforms } from "./extensions/markdown.ts";
 import { registerThinkingDisplay } from "./extensions/thinking.ts";
 import { registerToolStyle } from "./extensions/tool-style/index.ts";
 
 export default function claudeStyleExtension(pi: ExtensionAPI) {
+  registerBtwCommand(pi);
   registerMarkdownTransforms(pi);
   registerThinkingDisplay(pi);
   registerToolStyle(pi);
