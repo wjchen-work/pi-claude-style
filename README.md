@@ -57,6 +57,25 @@ Claude Code style behaviors to pi.
   output follows pi's conventions (2000-line / 50KB tail truncation, temp-file
   pointer, matching `structuredContent`), and the log file caps at 5GB by
   dropping further output instead of killing the process.
+- **Claude Code style `AskUserQuestion` tool** — registers the
+  `AskUserQuestion` tool so the model can ask 1-4 multiple-choice questions
+  (2-4 options each, optional `multiSelect` and Markdown `preview` fields)
+  during execution. The TUI dialog mirrors Claude Code's question view:
+  header chips and a Submit review tab, option descriptions, an
+  always-available "Other" input, multi-select toggles, side-by-side Markdown
+  previews with notes, and Esc to cancel. Non-TUI dialog-capable modes (RPC)
+  degrade to sequential `select`/`input` dialogs, and print/JSON modes return
+  an explicit error. Answers are returned to the model as
+  `User has answered your questions: ...`; the transcript renders Claude
+  Code's `User answered Claude's questions:` result.
+- **Claude Code style `TodoWrite` tool** — registers the `TodoWrite` tool to
+  manage a structured session task list (`content`, `status`,
+  pending/in_progress/completed, `activeForm`), following Claude Code's
+  schema, prompt and all-completed-clears semantics. State is rebuilt from the
+  active session branch (`oldTodos` / `newTodos` in tool details) across
+  `/tree`, resume and reload. Calls render as a compact task list with status
+  glyphs, and a compact todo widget above the editor shows active tasks while
+  the list is non-empty.
 - **Claude Code style `/btw` side questions** — `/btw <question>` asks a
   quick side question about the current conversation on the active model
   without interrupting the main agent or adding anything to the transcript.
@@ -155,6 +174,8 @@ npm run lint:fix   # eslint . --fix
     │   ├── exit.ts   # /exit alias
     │   └── tasks.ts  # /tasks and /bashes
     ├── tools/        # tools and tool rendering (registerTool / registerToolRenderer)
+    │   ├── ask-user-question/  # AskUserQuestion tool, interactive dialog and renderers
+    │   ├── todo-write/         # TodoWrite tool, branch state, task renderer and editor widget
     │   ├── tasks/    # background task framework + local_bash (bash / TaskOutput / TaskStop)
     │   │   └── local-shell/  # bash tool and shell jobs
     │   └── tool-style/  # Claude Code style tool call/result rendering

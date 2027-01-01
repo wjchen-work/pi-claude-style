@@ -19,3 +19,16 @@ export function safeSetStatus(
     // Context may be stale after a session switch or unavailable in print/RPC mode.
   }
 }
+
+/** Update or clear a widget, ignoring missing UI or stale contexts after a session switch. */
+export function safeSetWidget(
+  ctx: ExtensionContext | undefined,
+  key: string,
+  lines: string[] | undefined,
+): void {
+  try {
+    ctx?.ui?.setWidget(key, lines);
+  } catch {
+    // Context may be stale after a session switch or unavailable in print/RPC mode.
+  }
+}

@@ -52,6 +52,20 @@
   后台命令超过 45 秒无输出且尾部疑似交互式提示时会发送停滞提醒；模型可见输出遵循 Pi
   的约定（2000 行 / 50KB 尾部截断、临时文件路径、匹配的 `structuredContent`），
   日志文件上限 5GB（超出后停止落盘而不杀进程）。
+- **Claude Code 风格 `AskUserQuestion` 工具** —— 注册 `AskUserQuestion` 工具，让模型在
+  执行过程中向用户询问 1-4 个选择题（每题 2-4 个选项，支持可选 `multiSelect`
+  与 Markdown `preview`）。TUI 对话框复刻 Claude Code 的提问界面：顶部问题标签与
+  Submit 确认页、选项描述、始终提供的 “Other” 自定义输入、多选切换、并排 Markdown
+  预览与备注，Esc 取消。非 TUI 但支持对话框的模式（RPC）降级为依次调用
+  `select` / `input`，print/JSON 模式返回明确错误。答案以
+  `User has answered your questions: ...` 返回模型；对话记录中按 Claude Code 风格
+  显示 `User answered Claude's questions:` 结果。
+- **Claude Code 风格 `TodoWrite` 工具** —— 注册 `TodoWrite` 工具管理当前会话的结构化
+  待办列表（`content`、`status` 的 pending/in_progress/completed、`activeForm`），
+  完整沿用 Claude Code 的参数结构、提示词与“全部完成即清空”语义。状态从当前会话分支
+  重建（工具 details 中保存 `oldTodos` / `newTodos`），支持 `/tree` 切换、恢复与
+  reload。工具结果以带状态符号的紧凑任务列表渲染，编辑器上方的小组件在列表非空时
+  显示当前待办。
 - **Claude Code 风格 `/btw` 侧边提问** —— 通过 `/btw <问题>` 在当前对话基础上
   向当前模型提出一个快速问题，不打断主对话，也不会写入对话记录。答案显示在
   编辑器上方：`/btw <问题>` 标题、加载时的旋转动画与 `Answering...`、Markdown
@@ -145,6 +159,8 @@ npm run lint:fix   # eslint . --fix
     │   ├── exit.ts   # /exit 别名
     │   └── tasks.ts  # /tasks 与 /bashes
     ├── tools/        # 工具与工具渲染（registerTool / registerToolRenderer）
+    │   ├── ask-user-question/  # AskUserQuestion 工具、交互对话框与结果渲染
+    │   ├── todo-write/         # TodoWrite 工具、分支状态、任务列表渲染与编辑器上方小组件
     │   ├── tasks/    # 后台任务框架 + local_bash（bash / TaskOutput / TaskStop）
     │   │   └── local-shell/  # bash 工具与 shell 进程任务
     │   └── tool-style/  # Claude Code 风格工具调用/结果渲染

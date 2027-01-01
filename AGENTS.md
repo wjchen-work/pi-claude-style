@@ -12,6 +12,8 @@
 |---|---|---|
 | 斜杠指令 | `extensions/commands/` | `registerCommand` 入口：`/btw`、`/exit`、`/tasks`（`/bashes`） |
 | 任务与工具 | `extensions/tools/tasks/` | 通用 TaskManager + TaskImplementation 分层、`local_bash` 任务类型（替换内置 `bash` 工具）与 `TaskOutput` / `TaskStop` |
+| 询问工具 | `extensions/tools/ask-user-question/` | `AskUserQuestion` 工具：选择题对话框、多选、Markdown 预览/备注与 RPC 降级 |
+| 待办工具 | `extensions/tools/todo-write/` | `TodoWrite` 工具：分支状态重建、任务列表渲染与编辑器上方待办小组件 |
 | 工具调用/结果渲染 | `extensions/tools/tool-style/` | 通过 `pi.registerToolRenderer()` 全局接管工具行渲染 |
 | 思考内容展示 | `extensions/rendering/thinking.ts` | 仅显示最后一次思考链，`∴ Thinking…` 标题，尾部 5 行滚动，结束后停留 30 秒 |
 | Markdown 转换分发 | `extensions/rendering/markdown.ts` | 扩展只有一个 Markdown transformer，按 `messageType` 分发 |
