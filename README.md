@@ -1,5 +1,7 @@
 # pi-claude-style
 
+[English](./README.md) · [简体中文](./README.zh-CN.md)
+
 A [pi](https://github.com/earendil-works/pi-coding-agent) extension that brings
 Claude Code style behaviors to pi.
 
