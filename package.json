@@ -5,6 +5,16 @@
   "type": "module",
   "keywords": ["pi-claude-style", "pi-package"],
   "license": "MIT",
+  "author": "wjchen <wjchen_work@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wjchen-work/pi-claude-style.git"
+  },
+  "files": [
+    "index.ts",
+    "extensions",
+    "themes"
+  ],
   "scripts": {
     "check": "tsc --noEmit && eslint .",
     "lint": "eslint .",
