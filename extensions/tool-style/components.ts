@@ -9,6 +9,7 @@
 
 import type { Component } from "@earendil-works/pi-tui";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { sameItems } from "./memo.ts";
 import type { RenderContext } from "./types.ts";
 
 /**
@@ -17,15 +18,6 @@ import type { RenderContext } from "./types.ts";
  * Each line is truncated to the viewport width (Claude Code keeps the tool
  * call on one line and truncates long arguments instead of wrapping them).
  */
-function sameLines(a: readonly string[], b: readonly string[]): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
 export class ToolCallLine implements Component {
   private lines: string[] = [];
   private cachedWidth: number | undefined;
@@ -33,7 +25,7 @@ export class ToolCallLine implements Component {
 
   setLines(lines: string[]): void {
     // Streaming re-renders often produce identical lines; keep the render cache.
-    if (sameLines(this.lines, lines)) return;
+    if (sameItems(this.lines, lines)) return;
     this.lines = lines;
     this.cachedWidth = undefined;
     this.cachedLines = undefined;
@@ -100,7 +92,7 @@ export class ToolResultBlock implements Component {
       ? `${collapse.prefixLines}|${collapse.suffixLines}|${collapse.maxVisualLines}|${collapse.key}`
       : "";
     // Streaming re-renders often produce identical lines; keep the render cache.
-    if (this.prefix === prefix && this.collapseKey === collapseKey && sameLines(this.lines, lines)) {
+    if (this.prefix === prefix && this.collapseKey === collapseKey && sameItems(this.lines, lines)) {
       return;
     }
     this.lines = lines;

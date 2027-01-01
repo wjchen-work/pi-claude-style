@@ -15,39 +15,11 @@
  * session before their server connects.
  */
 
-import type { ExtensionAPI, ToolRenderers } from "@earendil-works/pi-coding-agent";
-import {
-  createShellRenderers,
-  editRenderers,
-  renderFindCall,
-  renderFindResult,
-  renderGrepCall,
-  renderGrepResult,
-  renderLsCall,
-  renderLsResult,
-  renderReadCall,
-  renderReadResult,
-  writeRenderers,
-} from "./renderers.ts";
-import {
-  codemodeRenderers,
-  createGenericRenderers,
-  displayToolName,
-} from "./generic.ts";
-
-type SlotRenderers = Required<Pick<ToolRenderers, "renderCall" | "renderResult">>;
-
-/** Renderers for pi's built-in tools, keyed by tool name. */
-const builtIns = new Map<string, SlotRenderers>([
-  ["read", { renderCall: renderReadCall, renderResult: renderReadResult }],
-  ["bash", createShellRenderers("Bash")],
-  ["powershell", createShellRenderers("PowerShell")],
-  ["edit", editRenderers],
-  ["write", writeRenderers],
-  ["grep", { renderCall: renderGrepCall, renderResult: renderGrepResult }],
-  ["find", { renderCall: renderFindCall, renderResult: renderFindResult }],
-  ["ls", { renderCall: renderLsCall, renderResult: renderLsResult }],
-]);
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { builtInRenderers } from "./renderers/index.ts";
+import { codemodeRenderers } from "./renderers/codemode.ts";
+import { createGenericRenderers, displayToolName } from "./renderers/generic.ts";
+import type { SlotRenderers } from "./types.ts";
 
 type GenericRenderers = ReturnType<typeof createGenericRenderers>;
 
@@ -70,7 +42,7 @@ export function registerToolStyle(pi: ExtensionAPI): void {
     // pi's own tools always use the Claude Code style, even when another
     // extension or the built-in extension defined renderers of its own.
     const dedicated: SlotRenderers | undefined =
-      builtIns.get(toolName) ??
+      builtInRenderers.get(toolName) ??
       (toolName === "codemode"
         ? codemodeRenderers
         : toolName.startsWith("mcp__")

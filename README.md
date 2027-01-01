@@ -140,13 +140,17 @@ npm run lint:fix   # eslint . --fix
 
 ```
 .
-├── index.ts          # extension entry point (registerTool / registerCommand / pi.on)
+├── index.ts          # extension entry point (wires feature modules)
 ├── themes/           # Claude Code pi themes (dark / light / *-ansi)
-└── extensions/       # feature implementation (add as needed)
+└── extensions/       # feature implementation (grouped by concern)
+    ├── shared/       # cross-feature helpers (Claude Code glyphs, keys, text, safe UI)
     ├── btw/          # Claude Code style /btw side question
-    ├── markdown.ts    # shared Markdown transformer dispatch
+    ├── exit.ts       # /exit alias
+    ├── markdown.ts   # shared Markdown transformer dispatch
     ├── thinking.ts   # Claude Code style thinking display
     └── tool-style/   # Claude Code style tool call/result rendering
+        ├── renderers/  # per-tool renderers (built-ins / codemode / generic)
+        └── ...         # types, components, text/path/cache and shared render kit
 ```
 
 ## License

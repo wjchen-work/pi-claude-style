@@ -132,13 +132,17 @@ npm run lint:fix   # eslint . --fix
 
 ```
 .
-├── index.ts          # 扩展入口（registerTool / registerCommand / pi.on）
+├── index.ts          # 扩展入口（仅装配各功能模块）
 ├── themes/           # Claude Code pi 主题（dark / light / *-ansi）
-└── extensions/       # 功能实现（按需添加）
+└── extensions/       # 功能实现（按功能归类）
+    ├── shared/       # 跨功能公共能力（Claude Code 符号、键位、文本、UI 安全操作）
     ├── btw/          # Claude Code 风格 /btw 侧边提问
+    ├── exit.ts       # /exit 别名
     ├── markdown.ts   # 共享 Markdown 转换器分发
     ├── thinking.ts   # Claude Code 风格思考内容展示
     └── tool-style/   # Claude Code 风格工具调用/结果渲染
+        ├── renderers/  # 按工具归类的渲染器（内置工具 / codemode / 通用）
+        └── ...         # 类型、组件、文本/路径/缓存与公共渲染工具
 ```
 
 ---

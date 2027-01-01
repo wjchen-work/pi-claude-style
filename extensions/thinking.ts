@@ -18,8 +18,8 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as piCodingAgent from "@earendil-works/pi-coding-agent";
-import { keyText } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { resolveKeybinding } from "./shared/keys.ts";
 
 /** Base label used by Claude Code's `AssistantThinkingMessage`. */
 const THINKING_LABEL = "∴ Thinking";
@@ -45,11 +45,7 @@ const FALLBACK_TOGGLE_KEY = "ctrl+t";
  * `app:toggleTranscript`.
  */
 function getToggleKey(): string {
-  try {
-    return keyText("app.thinking.toggle") || FALLBACK_TOGGLE_KEY;
-  } catch {
-    return FALLBACK_TOGGLE_KEY;
-  }
+  return resolveKeybinding("app.thinking.toggle", FALLBACK_TOGGLE_KEY);
 }
 
 /** Label rendered by pi while thinking blocks are hidden. */

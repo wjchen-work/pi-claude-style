@@ -14,6 +14,7 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Key, Markdown, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { errorText } from "../shared/text.ts";
 
 /** Rows reserved for the modal chrome, matching Claude Code's `CHROME_ROWS`. */
 const CHROME_ROWS = 5;
@@ -66,12 +67,6 @@ export interface BtwSideQuestionOptions {
   onDismiss: () => void;
 }
 
-function errorText(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  if (typeof error === "string" && error) return error;
-  return "Failed to get response";
-}
-
 export class BtwSideQuestionComponent {
   private readonly tui: TUI;
   private readonly theme: Theme;
@@ -116,7 +111,7 @@ export class BtwSideQuestionComponent {
       .catch((error: unknown) => {
         if (this.finished || this.abortController.signal.aborted) return;
         this.stopSpinner();
-        this.setError(errorText(error));
+        this.setError(errorText(error, "Failed to get response"));
       });
   }
 

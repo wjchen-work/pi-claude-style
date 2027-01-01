@@ -7,6 +7,10 @@
  */
 
 import type { Component } from "@earendil-works/pi-tui";
+import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
+
+/** The pair of renderer slots every registered tool renderer provides. */
+export type SlotRenderers = Required<Pick<ToolRenderers, "renderCall" | "renderResult">>;
 
 /** Context handed to `renderCall` / `renderResult`. */
 export interface RenderContext {
