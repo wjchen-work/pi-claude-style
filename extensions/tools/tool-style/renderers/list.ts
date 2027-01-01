@@ -12,7 +12,7 @@ import {
   type LsToolDetails,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
-import { plural } from "../../shared/text.ts";
+import { plural } from "../../../shared/text.ts";
 import { getResultComponent } from "../components.ts";
 import { extractTextCached, memoBy, themeKey } from "../memo.ts";
 import { displayPath, pathArg } from "../paths.ts";

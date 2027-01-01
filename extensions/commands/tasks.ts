@@ -1,12 +1,15 @@
 /**
  * Claude Code style `/tasks` (alias `/bashes`) command to list and stop
  * background tasks.
+ *
+ * The command itself only renders task state and delegates stopping; the task
+ * manager and task types live with the task tools under `extensions/tools/tasks/`.
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { BULLET } from "../shared/claude-code.ts";
-import type { TaskManager } from "./manager.ts";
-import type { TaskStateBase } from "./types.ts";
+import { getTaskRuntime } from "../tools/tasks/runtime.ts";
+import type { TaskStateBase } from "../tools/tasks/types.ts";
 
 function formatTaskOption(task: TaskStateBase): string {
   const icon =
@@ -30,7 +33,9 @@ function formatTaskDetail(task: TaskStateBase): string {
   return lines.join("\n");
 }
 
-export function registerTasksCommands(pi: ExtensionAPI, manager: TaskManager): void {
+export function registerTasksCommand(pi: ExtensionAPI): void {
+  const { manager } = getTaskRuntime(pi);
+
   const handler = async (args: string, ctx: ExtensionCommandContext): Promise<void> => {
     manager.setUiContext(ctx);
     const parts = args.trim().split(/\s+/).filter(Boolean);

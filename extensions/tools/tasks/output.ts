@@ -22,7 +22,7 @@ import {
   truncateTail,
   type TruncationResult,
 } from "@earendil-works/pi-coding-agent";
-import { errorMessage } from "../shared/text.ts";
+import { errorMessage } from "../../shared/text.ts";
 
 /** Output limit for a single task's log file; further output is dropped instead of killing the process. */
 export const MAX_OUTPUT_FILE_BYTES = 5 * 1024 * 1024 * 1024;

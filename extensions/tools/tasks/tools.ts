@@ -12,7 +12,7 @@ import type {
   AgentToolResult,
   ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { errorMessage } from "../shared/text.ts";
+import { errorMessage } from "../../shared/text.ts";
 import type { TaskManager } from "./manager.ts";
 import { readOutputFileSnapshot } from "./output.ts";
 import type { TaskStateBase, TaskStatus, TaskType } from "./types.ts";

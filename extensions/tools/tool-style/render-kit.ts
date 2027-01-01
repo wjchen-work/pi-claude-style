@@ -4,9 +4,9 @@
  */
 
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { RESULT_GUTTER, TOOL_BULLET } from "../shared/claude-code.ts";
-import { resolveKeybinding } from "../shared/keys.ts";
-import { plural } from "../shared/text.ts";
+import { RESULT_GUTTER, TOOL_BULLET } from "../../shared/claude-code.ts";
+import { resolveKeybinding } from "../../shared/keys.ts";
+import { plural } from "../../shared/text.ts";
 import {
   getCallComponent,
   type CollapseSpec,

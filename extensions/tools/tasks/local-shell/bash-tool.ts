@@ -21,7 +21,7 @@ import {
   type BashToolDetails as PiBashToolDetails,
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { safeSetStatus } from "../../shared/ui.ts";
+import { safeSetStatus } from "../../../shared/ui.ts";
 import { appendStatus, truncationNotice } from "./result-format.ts";
 import { BashJob, resolveTimeoutMs, type BashSettlement } from "./job.ts";
 import type { TaskManager } from "../manager.ts";

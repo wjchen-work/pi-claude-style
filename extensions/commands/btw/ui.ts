@@ -14,7 +14,7 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Key, Markdown, matchesKey, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { errorText } from "../shared/text.ts";
+import { errorText } from "../../shared/text.ts";
 
 /** Rows reserved for the modal chrome, matching Claude Code's `CHROME_ROWS`. */
 const CHROME_ROWS = 5;

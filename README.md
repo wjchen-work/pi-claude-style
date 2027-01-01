@@ -146,19 +146,21 @@ npm run lint:fix   # eslint . --fix
 
 ```
 .
-├── index.ts          # extension entry point (wires feature modules)
+├── index.ts          # extension entry point (wires role-based entry points)
 ├── themes/           # Claude Code pi themes (dark / light / *-ansi)
-└── extensions/       # feature implementation (grouped by concern)
-    ├── shared/       # cross-feature helpers (Claude Code glyphs, keys, text, safe UI)
-    ├── tasks/        # background task framework (TaskManager / TaskOutput / TaskStop / tasks)
-    │   └── local-shell/  # local_bash task type (bash tool and shell jobs)
-    ├── btw/          # Claude Code style /btw side question
-    ├── exit.ts       # /exit alias
-    ├── markdown.ts   # shared Markdown transformer dispatch
-    ├── thinking.ts   # Claude Code style thinking display
-    └── tool-style/   # Claude Code style tool call/result rendering
-        ├── renderers/  # per-tool renderers (built-ins / codemode / generic)
-        └── ...         # types, components, text/path/cache and shared render kit
+└── extensions/       # implementation grouped by role
+    ├── commands/     # slash commands (registerCommand)
+    │   ├── btw/      # Claude Code style /btw side question (registration + core + UI)
+    │   ├── exit.ts   # /exit alias
+    │   └── tasks.ts  # /tasks and /bashes
+    ├── tools/        # tools and tool rendering (registerTool / registerToolRenderer)
+    │   ├── tasks/    # background task framework + local_bash (bash / TaskOutput / TaskStop)
+    │   │   └── local-shell/  # bash tool and shell jobs
+    │   └── tool-style/  # Claude Code style tool call/result rendering
+    │       ├── renderers/  # per-tool renderers (built-ins / codemode / generic)
+    │       └── ...         # types, components, text/path/cache and shared render kit
+    ├── rendering/    # non-tool display (thinking.ts, markdown.ts)
+    └── shared/       # cross-feature helpers (Claude Code glyphs, keys, text, safe UI)
 ```
 
 ## License

@@ -10,12 +10,12 @@
 
 | 模块 | 位置 | 说明 |
 |---|---|---|
-| 思考内容展示 | `extensions/thinking.ts` | 仅显示最后一次思考链，`∴ Thinking…` 标题，尾部 5 行滚动，结束后停留 30 秒 |
-| Markdown 转换分发 | `extensions/markdown.ts` | 扩展只有一个 Markdown transformer，按 `messageType` 分发 |
-| 工具调用/结果渲染 | `extensions/tool-style/` | 通过 `pi.registerToolRenderer()` 全局接管工具行渲染 |
-| 后台任务框架 | `extensions/tasks/` | 通用 TaskManager + TaskImplementation 分层（`local_bash` 类型替换内置 `bash` 工具），新增 `TaskOutput` / `TaskStop` / `/tasks` |
-| `/btw` 侧边提问 | `extensions/btw/` | 不打断主对话的临时问答 UI |
-| `/exit` 别名 | `extensions/exit.ts` | `/quit` 的别名 |
+| 斜杠指令 | `extensions/commands/` | `registerCommand` 入口：`/btw`、`/exit`、`/tasks`（`/bashes`） |
+| 任务与工具 | `extensions/tools/tasks/` | 通用 TaskManager + TaskImplementation 分层、`local_bash` 任务类型（替换内置 `bash` 工具）与 `TaskOutput` / `TaskStop` |
+| 工具调用/结果渲染 | `extensions/tools/tool-style/` | 通过 `pi.registerToolRenderer()` 全局接管工具行渲染 |
+| 思考内容展示 | `extensions/rendering/thinking.ts` | 仅显示最后一次思考链，`∴ Thinking…` 标题，尾部 5 行滚动，结束后停留 30 秒 |
+| Markdown 转换分发 | `extensions/rendering/markdown.ts` | 扩展只有一个 Markdown transformer，按 `messageType` 分发 |
+| 公共能力 | `extensions/shared/` | 跨功能符号、键位、文本与 UI 安全操作 |
 | 主题 | `themes/*.json` | Claude Code 风格深/浅色与 ANSI 16 色主题 |
 
 ## 常用命令
@@ -31,8 +31,14 @@ npm run lint:fix   # eslint . --fix
 
 ## 代码结构与编码约定
 
-- `index.ts` 必须保持“薄入口”：只负责调用各模块的 `registerXxx(pi)`，不写功能逻辑。
-- 功能实现放在 `extensions/<feature>/`（单文件功能可直接放 `extensions/<name>.ts`），导出 `registerXxx(pi: ExtensionAPI)`，由入口调用。
+- `index.ts` 必须保持“薄入口”：只按角色调用 `registerCommands(pi)` / `registerTools(pi)` / `registerRendering(pi)`，不写功能逻辑。
+- 代码按**角色（注册方式/功能定位）**归目录，新增功能先判断它属于哪类：
+  - `extensions/commands/`：所有 `pi.registerCommand` 指令，指令专属逻辑与 UI 跟随指令目录（如 `btw/`）。
+  - `extensions/tools/`：所有 `pi.registerTool` 工具与工具渲染（`tool-style/`）；任务框架与任务类型在 `tools/tasks/`（`local-shell/` 为 `local_bash` 任务类型）。
+  - `extensions/rendering/`：非工具渲染（思考内容展示、Markdown 转换分发）。
+  - `extensions/shared/`：跨功能公共能力（符号、键位、文本、UI 安全操作）。
+  - 跨角色共用的领域逻辑跟随主角色目录并导出给另一角色复用（参考 `tools/tasks/runtime.ts` 供 `/tasks` 与任务工具共用）。
+- 各角色目录导出自己的入口（`commands/index.ts`、`tools/index.ts`、`rendering/index.ts`），新功能在对应角色入口登记。
 - 相对导入显式带 `.ts` 扩展名（`allowImportingTsExtensions`）；仅类型导入使用 `import type`。
 - TypeScript `strict: true`；ESLint 规则：2 空格缩进、必须有分号、`{ foo }` 花括号内侧空格、`const`/`let`/`var` 前后空格、最多连续 2 个空行、允许未使用的函数参数（`args: "none"`）。以 `npm run check` 为准。
 - 注释解释 **为什么**（尤其是兼容 Pi 行为的 workaround），不要复述代码。
@@ -45,8 +51,8 @@ Pi 是“最小化、可扩展的 agent harness”——**适配 Pi，而不是�
 ### 1. 优先使用 Pi 的公开扩展点，不修改/复制 Pi 核心
 
 - 通过 `ExtensionAPI` 注册能力：`registerTool()`、`registerCommand()`、`registerShortcut()`、`registerToolRenderer()`、`registerMarkdownTransformer()`、`registerMessageRenderer()`、`pi.on(...)` 生命周期事件等。
-- 纯渲染需求优先用 `pi.registerToolRenderer()`（参考 `tool-style`），不要为了换外观而重新注册内置工具、丢弃 Pi 原有的执行逻辑。
-- 只有确实无法通过公开 API 达成时才允许 patch 宿主原型（如 `thinking.ts` 对 `AssistantMessageComponent.prototype` 的处理），并且必须：
+- 纯渲染需求优先用 `pi.registerToolRenderer()`（参考 `tools/tool-style/`），不要为了换外观而重新注册内置工具、丢弃 Pi 原有的执行逻辑。
+- 只有确实无法通过公开 API 达成时才允许 patch 宿主原型（如 `rendering/thinking.ts` 对 `AssistantMessageComponent.prototype` 的处理），并且必须：
   - 使用 `Symbol.for("pi-claude-style.<name>")` 作为跨 `/reload` 的幂等标记，避免重复包裹；
   - 保存并恢复/转发原有行为；
   - 写明为什么必须 patch、为什么不能用公开 API。
@@ -57,12 +63,12 @@ Pi 是“最小化、可扩展的 agent harness”——**适配 Pi，而不是�
 - **无构建步骤**：源码直接以 `.ts` 被加载，不要引入需要编译产物的流程；`package.json` 的 `pi.extensions` / `pi.themes` 保持有效。
 - Pi 宿主提供的包（`@earendil-works/pi-*`、`typebox`）只能出现在 `peerDependencies`（`"*"`），**禁止**放进 `dependencies` 或打包副本，否则会产生重复类/注册表。
 - 新增运行时第三方依赖才放入 `dependencies`；工具参数 schema 使用 `typebox` 的 JSON Schema 子集，超出部分在 `execute()` 内校验。
-- `/reload` 会重新导入扩展模块但保留宿主进程状态：模块级变量会重置，因此涉及宿主角色的状态/补丁必须可重复初始化、可清理（参考 `thinking.ts`、`manager.ts`）。
+- `/reload` 会重新导入扩展模块但保留宿主进程状态：模块级变量会重置，因此涉及宿主角色的状态/补丁必须可重复初始化、可清理（参考 `rendering/thinking.ts`、`tools/tasks/manager.ts`）。
 
 ### 3. 入口与功能解耦
 
 - 每个功能模块自包含注册逻辑；跨功能共享的转换器集中分发（如 `markdown.ts`），避免多个扩展各自争抢同一扩展点。
-- 模块间共享的类型/工具放到对应 feature 目录（如 `tool-style/types.ts`、`format.ts`），不要制造全局杂项文件。
+- 模块间共享的类型/工具放到对应角色目录（如 `tools/tool-style/types.ts`、`tools/tasks/types.ts`、`shared/`），不要制造全局杂项文件。
 
 ### 4. TUI 必须使用 Pi 的组件、主题和键位系统
 
@@ -78,7 +84,7 @@ Pi 是“最小化、可扩展的 agent harness”——**适配 Pi，而不是�
 
 - Pi 会话是树：状态必须从当前活动分支重建（`ctx.sessionManager.getBranch()`），不要假设线性对话历史；分支切换（`session_tree`）、压缩（`session_compact`）、会话开始/关闭都要正确响应。
 - 持久化只使用 Pi 的机制：`pi.appendEntry()` 写自定义条目（不进入模型上下文）、`pi.sendMessage()` 发送消息；读取状态时不要写日志。
-- 所有会话级资源（进程、定时器、监听器、等待队列）必须在 `session_shutdown`（覆盖 `quit` / `new` / `resume` / `fork` / `reload`）时清理；后台任务属于会话，关闭时杀掉进程树并落盘终态（参考 `manager.ts`）。
+- 所有会话级资源（进程、定时器、监听器、等待队列）必须在 `session_shutdown`（覆盖 `quit` / `new` / `resume` / `fork` / `reload`）时清理；后台任务属于会话，关闭时杀掉进程树并落盘终态（参考 `tools/tasks/manager.ts`）。
 - 定时器使用后清理；后台定时器考虑 `unref()` 避免阻止退出。
 - 状态更新涉及 UI 时捕获上下文失效异常（会话切换后旧 `ctx` 可能失效）。
 
@@ -97,7 +103,7 @@ Pi 是“最小化、可扩展的 agent harness”——**适配 Pi，而不是�
 ### 8. 错误处理与稳健性
 
 - 面向用户的错误用 `ctx.ui.notify(..., "error" | "warning")`；面向模型的错误返回带错误信息的 tool result，不要抛未捕获异常导致会话中断。
-- 进程/文件等资源操作失败时保证状态一致（参考 `manager.ts` 的 `finishJob` / `persist` 容错）。
+- 进程/文件等资源操作失败时保证状态一致（参考 `tools/tasks/manager.ts` 的 `settleTask` / `persist` 容错）。
 - 不要静默吞掉可能影响状态一致性的错误；对预期内的关闭/上下文失效场景可加注释说明为何忽略。
 
 ### 9. 性能与渲染

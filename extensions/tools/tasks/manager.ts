@@ -14,7 +14,7 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { safeSetStatus } from "../shared/ui.ts";
+import { safeSetStatus } from "../../shared/ui.ts";
 import {
   buildTaskNotification,
   completionSummary,

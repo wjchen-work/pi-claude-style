@@ -1,38 +1,30 @@
 /**
- * Claude Code style background task framework for pi.
+ * Background task tools and feature wiring.
  *
  * Mirrors Claude Code's task layer: `TaskManager` owns task ids, state
  * persistence, completion notifications, waiting/stopping and session-branch
  * rebuild; task types plug in as `TaskImplementation`s. `local_bash` (the
  * background-capable bash tool) is the first task type.
  *
- * Replaces pi's built-in `bash` tool with one that supports
- * `run_in_background`, moves foreground commands to the background on
- * timeout/Ctrl+Shift+B instead of killing them, and adds `TaskOutput` /
- * `TaskStop` / `/tasks`. Background tasks notify the model with a plain-text
- * message when they finish (or stall on an interactive prompt).
- *
- * Tasks are session-scoped: `session_shutdown` kills every remaining process
- * tree, and task state is reconstructed from the active session branch.
+ * Registers the task tools (`bash` replacement, `TaskOutput`, `TaskStop`),
+ * the shared task notification renderer, `Ctrl+Shift+B` and session lifecycle
+ * hooks. The `/tasks` command lives in `extensions/commands/tasks.ts` and
+ * shares the same runtime.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { plural } from "../shared/text.ts";
-import { registerTasksCommands } from "./command.ts";
-import { LocalShellTasks } from "./local-shell/index.ts";
+import { plural } from "../../shared/text.ts";
 import { registerBashTool } from "./local-shell/bash-tool.ts";
-import { TaskManager } from "./manager.ts";
 import {
   LEGACY_TASK_NOTIFICATION_TYPE,
   renderTaskNotification,
   TASK_NOTIFICATION_TYPE,
 } from "./messages.ts";
+import { getTaskRuntime } from "./runtime.ts";
 import { registerTaskTools } from "./tools.ts";
 
 export function registerTasks(pi: ExtensionAPI): void {
-  const manager = new TaskManager(pi);
-  const localShell = new LocalShellTasks(manager);
-  manager.registerImplementation(localShell);
+  const { manager, localShell } = getTaskRuntime(pi);
 
   pi.registerMessageRenderer(TASK_NOTIFICATION_TYPE, renderTaskNotification);
   pi.registerMessageRenderer(LEGACY_TASK_NOTIFICATION_TYPE, renderTaskNotification);
@@ -63,5 +55,4 @@ export function registerTasks(pi: ExtensionAPI): void {
 
   registerBashTool(pi, manager, localShell);
   registerTaskTools(pi, manager);
-  registerTasksCommands(pi, manager);
 }

@@ -19,7 +19,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as piCodingAgent from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { resolveKeybinding } from "./shared/keys.ts";
+import { resolveKeybinding } from "../shared/keys.ts";
 
 /** Base label used by Claude Code's `AssistantThinkingMessage`. */
 const THINKING_LABEL = "∴ Thinking";

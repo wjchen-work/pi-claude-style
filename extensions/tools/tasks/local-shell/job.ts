@@ -17,7 +17,7 @@ import {
   createLocalBashOperations,
   type BashOperations,
 } from "@earendil-works/pi-coding-agent";
-import { errorMessage } from "../../shared/text.ts";
+import { errorMessage } from "../../../shared/text.ts";
 import { createOutputPath, OutputCapture, type OutputSnapshot } from "../output.ts";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;

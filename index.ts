@@ -1,8 +1,9 @@
 /**
  * pi-claude-style — a pi extension.
  *
- * This file is intentionally thin: it only wires up tools, commands, and
- * event handlers. Feature implementation belongs in `./extensions/*`.
+ * This file is intentionally thin: it only wires the role-based extension
+ * directories (commands / tools / rendering), mirroring how each feature is
+ * registered with pi.
  *
  * Common entry points on `pi`:
  *   - `pi.registerTool({ ... })`      custom tool callable by the LLM
@@ -13,18 +14,12 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerTasks } from "./extensions/tasks/index.ts";
-import { registerBtwCommand } from "./extensions/btw/index.ts";
-import { registerExitCommand } from "./extensions/exit.ts";
-import { registerMarkdownTransforms } from "./extensions/markdown.ts";
-import { registerThinkingDisplay } from "./extensions/thinking.ts";
-import { registerToolStyle } from "./extensions/tool-style/index.ts";
+import { registerCommands } from "./extensions/commands/index.ts";
+import { registerRendering } from "./extensions/rendering/index.ts";
+import { registerTools } from "./extensions/tools/index.ts";
 
 export default function claudeStyleExtension(pi: ExtensionAPI) {
-  registerTasks(pi);
-  registerBtwCommand(pi);
-  registerExitCommand(pi);
-  registerMarkdownTransforms(pi);
-  registerThinkingDisplay(pi);
-  registerToolStyle(pi);
+  registerCommands(pi);
+  registerTools(pi);
+  registerRendering(pi);
 }

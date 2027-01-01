@@ -5,7 +5,7 @@
 
 import type { Component } from "@earendil-works/pi-tui";
 import type { ReadToolDetails, Theme } from "@earendil-works/pi-coding-agent";
-import { plural } from "../../shared/text.ts";
+import { plural } from "../../../shared/text.ts";
 import { getResultComponent } from "../components.ts";
 import { extractTextCached, memoBy, themeKey } from "../memo.ts";
 import { pathArg, skillNameFromArgs } from "../paths.ts";

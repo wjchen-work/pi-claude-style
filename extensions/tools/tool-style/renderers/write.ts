@@ -4,7 +4,7 @@
 
 import type { Component } from "@earendil-works/pi-tui";
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { plural } from "../../shared/text.ts";
+import { plural } from "../../../shared/text.ts";
 import { getResultComponent } from "../components.ts";
 import { memoBy, themeKey } from "../memo.ts";
 import { displayPath, linkPath, pathArg } from "../paths.ts";

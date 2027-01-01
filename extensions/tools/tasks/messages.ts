@@ -9,7 +9,7 @@
 
 import { Text } from "@earendil-works/pi-tui";
 import type { MessageRenderer } from "@earendil-works/pi-coding-agent";
-import { BULLET, RESULT_GUTTER } from "../shared/claude-code.ts";
+import { BULLET, RESULT_GUTTER } from "../../shared/claude-code.ts";
 import type { TaskType, TerminalTaskStatus } from "./types.ts";
 
 export const TASK_NOTIFICATION_TYPE = "claude-task-notification";
