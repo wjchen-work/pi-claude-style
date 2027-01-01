@@ -130,8 +130,32 @@ function startsNewThinkingRun(content: readonly unknown[]): boolean {
  */
 let visibleThinkingMarkdown: string | null = null;
 
-/** Whether pi's `hideThinkingBlock` setting asks for the placeholder label. */
-let thinkingCollapsed = false;
+/**
+ * Cross-reload state shared with the persistent prototype patch.
+ *
+ * `/reload` re-imports this module (resetting module-scoped bindings) while
+ * `AssistantMessageComponent.prototype.updateContent` keeps the wrapper that
+ * was installed first. The wrapper records pi's `hideThinkingBlock` state and
+ * the current module's transformer reads it, so this state must live outside
+ * the module instance, next to the patch marker itself.
+ */
+interface ThinkingSharedState {
+  /** Whether pi's `hideThinkingBlock` setting asks for the placeholder label. */
+  thinkingCollapsed: boolean;
+}
+
+const THINKING_STATE_KEY = Symbol.for("pi-claude-style.thinking-state");
+
+function getThinkingSharedState(): ThinkingSharedState {
+  const globalStore = globalThis as unknown as Record<symbol, unknown>;
+  const existing = globalStore[THINKING_STATE_KEY] as ThinkingSharedState | undefined;
+  if (existing) return existing;
+  const state: ThinkingSharedState = { thinkingCollapsed: false };
+  globalStore[THINKING_STATE_KEY] = state;
+  return state;
+}
+
+const sharedThinkingState = getThinkingSharedState();
 
 /** Timer that hides the finished thinking run after the 30 second linger. */
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -230,7 +254,7 @@ let cachedWidth = -1;
 let cachedOutput = "";
 
 export function formatThinkingMarkdown(markdown: string, availableWidth: number): string {
-  const collapsedLabel = thinkingCollapsed ? getHiddenThinkingLabel() : "";
+  const collapsedLabel = sharedThinkingState.thinkingCollapsed ? getHiddenThinkingLabel() : "";
   // The same Markdown is transformed on every render; memoize the last result.
   if (
     markdown === cachedInput &&
@@ -331,24 +355,40 @@ interface ThinkingMessageComponent {
 }
 
 /**
- * Cross-reload marker for the prototype patch.
+ * Cross-reload markers for the prototype patch.
  *
- * Extension modules are re-imported on `/reload`, so a module-scoped boolean
- * resets while the host's `AssistantMessageComponent.prototype` keeps the
- * previous patched function. Marking the wrapper itself with a process-wide
- * symbol makes repeated loads idempotent instead of nesting wrappers.
+ * Extension modules are re-imported on `/reload`, so module-scoped bindings
+ * reset while the host's `AssistantMessageComponent.prototype` keeps the
+ * previous patched function. Marking the wrapper (and storing the method it
+ * wrapped) with process-wide symbols makes repeated loads idempotent and lets
+ * the module that installed the patch restore the original method on reload or
+ * quit.
  */
 const THINKING_PATCH_MARKER = Symbol.for("pi-claude-style.thinking-component-patch");
+const THINKING_PATCH_ORIGINAL = Symbol.for("pi-claude-style.thinking-component-original");
+
+/**
+ * Version of the patched `updateContent`. Wrappers from older loads (including
+ * the pre-shared-state wrapper that stored `true` as its marker) are wrapped
+ * once more so the current module owns the behavior and shared state.
+ */
+const THINKING_PATCH_VERSION = 2;
 
 function isThinkingUpdateContentPatched(fn: unknown): boolean {
-  return Boolean((fn as Record<symbol, unknown> | undefined)?.[THINKING_PATCH_MARKER]);
+  return (
+    (fn as Record<symbol, unknown> | undefined)?.[THINKING_PATCH_MARKER] === THINKING_PATCH_VERSION
+  );
 }
 
-function ensureThinkingComponentUsesTransformer(): void {
+function thinkingComponentPrototype(): ThinkingMessageComponent | undefined {
   const ctor = (piCodingAgent as { AssistantMessageComponent?: unknown }).AssistantMessageComponent as
     | { prototype?: ThinkingMessageComponent }
     | undefined;
-  const proto = ctor?.prototype;
+  return ctor?.prototype;
+}
+
+function ensureThinkingComponentUsesTransformer(): void {
+  const proto = thinkingComponentPrototype();
   const original = proto?.updateContent;
   if (!proto || typeof original !== "function") {
     return;
@@ -363,7 +403,7 @@ function ensureThinkingComponentUsesTransformer(): void {
     isStreaming?: boolean,
   ): void {
     const hidden = Boolean(this.hideThinkingBlock);
-    thinkingCollapsed = hidden;
+    sharedThinkingState.thinkingCollapsed = hidden;
     // Per-run click overrides would render pi's label for stale runs, bypassing
     // the latest-run / linger rules, so drop them on every content update.
     this.thinkingVisibilityOverrides?.clear();
@@ -376,14 +416,39 @@ function ensureThinkingComponentUsesTransformer(): void {
       this.hideThinkingBlock = hidden;
     }
   };
-  (patched as unknown as Record<symbol, unknown>)[THINKING_PATCH_MARKER] = true;
+  const record = patched as unknown as Record<symbol, unknown>;
+  record[THINKING_PATCH_MARKER] = THINKING_PATCH_VERSION;
+  record[THINKING_PATCH_ORIGINAL] = original;
   proto.updateContent = patched;
+}
+
+/**
+ * Undo the prototype patch when this module instance is replaced (`/reload`)
+ * or the process is quitting, so the extension leaves no host mutation behind
+ * and the next module load can install a fresh wrapper bound to its own state.
+ * Only unwraps our own wrapper; a method wrapped later by another extension is
+ * left untouched.
+ */
+function restoreThinkingComponentPatch(): void {
+  const proto = thinkingComponentPrototype();
+  const current = proto?.updateContent;
+  if (!proto || typeof current !== "function") {
+    return;
+  }
+  const original = (current as unknown as Record<symbol, unknown>)[THINKING_PATCH_ORIGINAL];
+  if (!isThinkingUpdateContentPatched(current) || typeof original !== "function") {
+    return;
+  }
+  proto.updateContent = original as (message: unknown, isStreaming?: boolean) => void;
 }
 
 export function registerThinkingDisplay(pi: ExtensionAPI): void {
   ensureThinkingComponentUsesTransformer();
 
   pi.on("session_start", async (event, ctx) => {
+    // Re-ensure defensively: the patch survives `/new`/`/resume`/`/fork` and is
+    // re-installed by the new module after `/reload`.
+    ensureThinkingComponentUsesTransformer();
     latestContext = ctx;
     hideVisibleThinking(ctx);
     applyHiddenThinkingLabel(ctx);
@@ -392,12 +457,17 @@ export function registerThinkingDisplay(pi: ExtensionAPI): void {
     }
   });
 
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (event) => {
     clearHideTimer();
     clearLabelRefreshTimer();
     latestContext = null;
     visibleThinkingMarkdown = null;
-    thinkingCollapsed = false;
+    sharedThinkingState.thinkingCollapsed = false;
+    // `/new`, `/resume` and `/fork` keep this module loaded and continue using
+    // the patch; `/reload` and quit replace/unload it, so restore the host method.
+    if (event.reason === "reload" || event.reason === "quit") {
+      restoreThinkingComponentPatch();
+    }
   });
 
   pi.on("session_tree", async (_event, ctx) => {
