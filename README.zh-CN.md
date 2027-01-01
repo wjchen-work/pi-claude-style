@@ -37,10 +37,6 @@
   嵌套 `read` 读取 `SKILL.md` 时显示为 `Skill(名称)` 并追加
   `Successfully loaded skill`）与耗时摘要；通用工具以 `key: value` 摘要参数。
   其他扩展自带渲染器的工具保持其原有样式。
-- **Claude Code 风格用户消息展示** —— 用户发送的消息前显示暗色 `❯ ` 指针；
-  `ultrathink` 关键字逐字符以彩虹色高亮；超过 10,000 字符的长消息折叠为
-  首尾预览并显示 `… +N lines …` 提示，与 Claude Code 的 `UserPromptMessage`
-  一致。
 - **Claude Code 主题配色** —— 随包提供四套 pi 主题：`claude-code-dark`、
   `claude-code-light`、`claude-code-dark-ansi`、`claude-code-light-ansi`。
   真彩色与 256 色终端使用常规主题，16 色终端使用对应的 `*-ansi` 主题
@@ -126,7 +122,6 @@ npm run lint:fix   # eslint . --fix
 └── extensions/       # 功能实现（按需添加）
     ├── markdown.ts   # 共享 Markdown 转换器分发
     ├── thinking.ts   # Claude Code 风格思考内容展示
-    ├── user-style.ts # Claude Code 风格用户消息展示
     └── tool-style/   # Claude Code 风格工具调用/结果渲染
 ```
 

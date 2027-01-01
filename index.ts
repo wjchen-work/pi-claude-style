@@ -16,11 +16,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerMarkdownTransforms } from "./extensions/markdown.ts";
 import { registerThinkingDisplay } from "./extensions/thinking.ts";
 import { registerToolStyle } from "./extensions/tool-style/index.ts";
-import { registerUserMessageStyle } from "./extensions/user-style.ts";
 
 export default function claudeStyleExtension(pi: ExtensionAPI) {
   registerMarkdownTransforms(pi);
   registerThinkingDisplay(pi);
-  registerUserMessageStyle(pi);
   registerToolStyle(pi);
 }

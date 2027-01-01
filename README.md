@@ -33,11 +33,6 @@ Claude Code style behaviors to pi.
   `Successfully loaded skill`), and the timing summary, and generic tools show
   `key: value` argument summaries. Tools from other extensions that draw
   themselves keep their own renderers.
-- **Claude Code style user messages** — user prompts are prefixed with a dim
-  `❯ ` pointer, the `ultrathink` keyword is rainbow-highlighted character by
-  character, and prompts longer than 10,000 characters collapse to a
-  head/tail preview with an `… +N lines …` notice, matching Claude Code's
-  `UserPromptMessage`.
 - **Claude Code themes** — the package ships four pi themes derived from
   Claude Code's palette: `claude-code-dark`, `claude-code-light`,
   `claude-code-dark-ansi`, and `claude-code-light-ansi`. Use the regular
@@ -125,7 +120,6 @@ npm run lint:fix   # eslint . --fix
 └── extensions/       # feature implementation (add as needed)
     ├── markdown.ts    # shared Markdown transformer dispatch
     ├── thinking.ts   # Claude Code style thinking display
-    ├── user-style.ts # Claude Code style user message display
     └── tool-style/   # Claude Code style tool call/result rendering
 ```
 
