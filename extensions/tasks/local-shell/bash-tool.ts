@@ -1,47 +1,46 @@
 /**
  * Background-capable replacement for pi's built-in `bash` tool.
  *
- * Keeps pi's schema and output conventions (seconds timeout, tail truncation,
- * temp-file pointer) and adds Claude Code's background fields and behavior:
+ * Keeps pi's schema, output conventions (seconds timeout, 2000-line / 50KB
+ * tail truncation, temp-file pointer) and structuredContent shape, and adds
+ * background fields and behavior:
  *
  * - `description`: concise summary used in notifications and UI;
  * - `run_in_background`: start and return immediately with a task id and
  *   output file path, then notify the model when the command finishes;
- * - timeout expiry or a tool-call interruption moves a foreground command to
- *   the background instead of killing it (`Ctrl+B` does the same on demand);
- * - outputs over 30,000 characters become a `<persisted-output>` message with
- *   a 2KB preview and the full output path, like Claude Code.
+ * - timeout expiry moves a foreground command to the background (Ctrl+Shift+B
+ *   does the same on demand); aborting the tool call (Esc / steering) kills
+ *   the command like pi's built-in bash;
+ * - model-facing output matches pi's built-in bash conventions.
  */
 
-import { delimiter, join } from "node:path";
 import { Type } from "typebox";
 import {
-  formatSize,
-  getAgentDir,
   type AgentToolResult,
   type AgentToolUpdateCallback,
   type BashToolDetails as PiBashToolDetails,
   type ExtensionAPI,
-  type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
-import { appendStatus, truncationNotice } from "./format.ts";
+import { safeSetStatus } from "../../shared/ui.ts";
+import { appendStatus, truncationNotice } from "./result-format.ts";
 import { BashJob, resolveTimeoutMs, type BashSettlement } from "./job.ts";
-import type { BashTaskManager, BashTaskStatus } from "./manager.ts";
-import { readOutputFileHead, removeOutputFile } from "./output.ts";
+import type { TaskManager } from "../manager.ts";
+import type { TaskStatus } from "../types.ts";
+import type { LocalShellTasks } from "./index.ts";
+import { readOutputFileFull, removeOutputFile, type OutputSnapshot } from "../output.ts";
+import { buildSessionEnv } from "./session-env.ts";
 
 const BASH_UPDATE_THROTTLE_MS = 100;
-/** Claude Code's per-tool result persistence threshold (30K chars). */
-const PERSIST_THRESHOLD_CHARS = 30_000;
-/** Claude Code's preview size for persisted tool results. */
-const PREVIEW_SIZE_BYTES = 2000;
-/** Delay before showing the Ctrl+B hint while a foreground command runs. */
+/** Output limit of `structuredContent.output`, matching pi's built-in bash tool. */
+const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
+/** Delay before showing the background hint while a foreground command runs. */
 const BACKGROUND_HINT_DELAY_MS = 2000;
 
 export interface BashToolDetails extends PiBashToolDetails {
   backgroundTaskId?: string;
   backgrounded?: boolean;
   outputPath?: string;
-  status?: BashTaskStatus;
+  status?: TaskStatus;
   exitCode?: number | null;
 }
 
@@ -50,7 +49,7 @@ const bashSchema = Type.Object({
   timeout: Type.Optional(
     Type.Number({
       description:
-        "Timeout in seconds (optional, no default timeout). When a foreground command exceeds the timeout it is moved to the background and keeps running; it is never killed. Commands started with run_in_background are not subject to a timeout.",
+        "Timeout in seconds (optional, no default timeout). When a foreground command exceeds the timeout it is moved to the background and keeps running. Interrupting the tool call stops (kills) the command. Commands started with run_in_background are not subject to a timeout.",
     }),
   ),
   description: Type.Optional(
@@ -62,9 +61,20 @@ const bashSchema = Type.Object({
   run_in_background: Type.Optional(
     Type.Boolean({
       description:
-        "Set to true to run this command in the background. Returns immediately with a task ID and output file path; you will be notified when it completes. Use bash_output to read the output later. Do not append '&' to the command when using this parameter.",
+        "Set to true to run this command in the background. Returns immediately with a task ID and output file path; you will be notified when it completes. Use TaskOutput to read the output later. Do not append '&' to the command when using this parameter.",
     }),
   ),
+});
+
+const bashOutputSchema = Type.Object({
+  output: Type.String({ description: "Combined stdout and stderr, possibly truncated" }),
+  truncated: Type.Boolean(),
+  full_output_path: Type.Optional(Type.String({ description: "Full output, when truncated" })),
+  full_output_error: Type.Optional(
+    Type.String({ description: "Why the full output could not be saved, when truncated and saving failed" }),
+  ),
+  exit_code: Type.Number(),
+  wall_time_seconds: Type.Number(),
 });
 
 const BASH_PROMPT_SNIPPET = "Execute bash commands (ls, grep, find, etc.)";
@@ -72,37 +82,9 @@ const BASH_PROMPT_SNIPPET = "Execute bash commands (ls, grep, find, etc.)";
 const BASH_PROMPT_GUIDELINES = [
   "You can inspect PI_* environment variables for current model and session details.",
   "You can use the `run_in_background` parameter to run a command in the background. Only use this if you don't need the result immediately and are OK being notified when it completes later. You do not need to check the output right away - you'll be notified when it finishes. Do not use '&' at the end of the command when using this parameter.",
-  "Use `bash_output` to read a background task's output (optionally waiting for it to finish) and `bash_kill` to stop a running background task.",
-  "Running commands are never killed automatically: a foreground command that exceeds its timeout or is interrupted moves to the background and keeps running. Only `bash_kill` stops a task.",
+  "Use `TaskOutput` to read a background task's output (optionally waiting for it to finish) and `TaskStop` to stop a running background task.",
+  "A foreground command that exceeds its timeout is moved to the background and keeps running. Interrupting a foreground tool call (Esc or steering) stops the command.",
 ];
-
-/** Environment passed to every shell command, including pi's PI_* session variables. */
-function buildSessionEnv(ctx: ExtensionToolContext): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.PI_SESSION_ID;
-  delete env.PI_SESSION_FILE;
-  delete env.PI_PROVIDER;
-  delete env.PI_MODEL;
-  delete env.PI_REASONING_LEVEL;
-
-  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
-  const binDir = join(getAgentDir(), "bin");
-  const currentPath = env[pathKey] ?? "";
-  const entries = currentPath.split(delimiter).filter(Boolean);
-  if (!entries.includes(binDir)) {
-    env[pathKey] = [binDir, currentPath].filter(Boolean).join(delimiter);
-  }
-
-  env.PI_SESSION_ID = ctx.sessionManager.getSessionId();
-  const sessionFile = ctx.sessionManager.getSessionFile();
-  if (sessionFile) env.PI_SESSION_FILE = sessionFile;
-  if (ctx.model) {
-    env.PI_PROVIDER = ctx.model.provider;
-    env.PI_MODEL = ctx.model.id;
-  }
-  if (ctx.thinkingLevel) env.PI_REASONING_LEVEL = ctx.thinkingLevel;
-  return env;
-}
 
 function formatDescription(command: string, description: string | undefined): string {
   const trimmed = description?.trim();
@@ -112,20 +94,12 @@ function formatDescription(command: string, description: string | undefined): st
   return singleLine.length > 80 ? `${singleLine.slice(0, 77)}...` : singleLine;
 }
 
-function safeSetStatus(ctx: ExtensionToolContext, key: string, text: string | undefined): void {
-  try {
-    ctx.ui?.setStatus(key, text);
-  } catch {
-    // Context may be stale after a session switch.
-  }
-}
-
 function backgroundStartedResult(
   job: BashJob,
   reason?: string,
 ): AgentToolResult<BashToolDetails> {
   const lead = reason ? `${reason} ` : "";
-  const text = `${lead}Command running in background with ID: ${job.taskId}. Output is being written to: ${job.outputPath}. You will be notified when it completes; use bash_output to read the output or wait for it.`;
+  const text = `${lead}Command running in background with ID: ${job.taskId}. Output is being written to: ${job.outputPath}. You will be notified when it completes; use TaskOutput to read the output or wait for it.`;
   return {
     content: [{ type: "text", text }],
     details: {
@@ -134,27 +108,25 @@ function backgroundStartedResult(
       outputPath: job.outputPath,
       status: "running",
     },
+    structuredContent: {
+      output: text,
+      truncated: false,
+      exit_code: 0,
+      wall_time_seconds: Math.round((Date.now() - job.startedAt) / 100) / 10,
+    },
   };
 }
 
-/** Claude Code's `<persisted-output>` message: size, full path and a 2KB preview. */
-async function buildPersistedOutput(job: BashJob, totalBytes: number): Promise<string> {
-  let preview = "";
+async function readStructuredOutput(
+  job: BashJob,
+  snapshot: OutputSnapshot,
+): Promise<{ content: string; truncated: boolean }> {
+  if (!snapshot.truncation.truncated) return { content: snapshot.content, truncated: false };
   try {
-    preview = await readOutputFileHead(job.outputPath, PREVIEW_SIZE_BYTES);
+    return await readOutputFileFull(job.outputPath, STRUCTURED_OUTPUT_MAX_BYTES);
   } catch {
-    preview = job.snapshot().content.slice(0, PREVIEW_SIZE_BYTES);
+    return { content: snapshot.content, truncated: true };
   }
-  const size = totalBytes > 0 ? totalBytes : Buffer.byteLength(preview, "utf-8");
-  const hasMore = size > PREVIEW_SIZE_BYTES;
-  return [
-    "<persisted-output>",
-    `Output too large (${formatSize(size)}). Full output saved to: ${job.outputPath}`,
-    "",
-    `Preview (first ${formatSize(PREVIEW_SIZE_BYTES)}):`,
-    preview + (hasMore ? "\n..." : ""),
-    "</persisted-output>",
-  ].join("\n");
 }
 
 async function buildForegroundResult(
@@ -166,23 +138,18 @@ async function buildForegroundResult(
   const fileError = job.fileError();
   const fileCapped = job.capture.fileWasCapped();
   const outputError = fileError ?? (fileCapped ? "Output exceeded 5GB and further output was not saved" : undefined);
-  const shouldPersist = outputError === undefined && snapshot.content.length > PERSIST_THRESHOLD_CHARS;
 
   const details: BashToolDetails = {};
   if (truncation.truncated) details.truncation = truncation;
 
   let text: string;
-  if (shouldPersist) {
-    details.fullOutputPath = job.outputPath;
-    text = await buildPersistedOutput(job, truncation.totalBytes);
-  } else if (truncation.truncated && !outputError) {
+  if (truncation.truncated && !outputError) {
     details.fullOutputPath = job.outputPath;
     text =
       (truncation.content || "(no output)") +
       truncationNotice(truncation, snapshot.lastLineBytes, job.outputPath, undefined);
   } else {
     if (outputError) details.fullOutputError = outputError;
-    if (!truncation.truncated) void removeOutputFile(job.outputPath);
     text = truncation.content || "(no output)";
   }
 
@@ -191,20 +158,34 @@ async function buildForegroundResult(
   }
 
   if (settlement.status === "failed" && settlement.exitCode === null) {
+    if (!truncation.truncated) void removeOutputFile(job.outputPath);
     const failureText = appendStatus(truncation.content, settlement.failure ?? "Command failed");
     return { content: [{ type: "text", text: failureText }], details, isError: true };
   }
 
+  const fullOutput = await readStructuredOutput(job, snapshot);
+  const exitCode = settlement.exitCode ?? (settlement.status === "failed" ? 1 : 0);
+  const structuredContent = {
+    output: fullOutput.content,
+    truncated: fullOutput.truncated,
+    ...(fullOutput.truncated && !outputError ? { full_output_path: job.outputPath } : {}),
+    ...(fullOutput.truncated && outputError ? { full_output_error: outputError } : {}),
+    exit_code: exitCode,
+    wall_time_seconds: Math.round((Date.now() - job.startedAt) / 100) / 10,
+  };
+
+  if (!truncation.truncated) void removeOutputFile(job.outputPath);
+
   if (settlement.status === "failed") {
-    const exitCode = settlement.exitCode ?? 1;
     return {
       content: [{ type: "text", text: appendStatus(text, `Command exited with code ${exitCode}`) }],
       details,
+      structuredContent,
       isError: true,
     };
   }
 
-  return { content: [{ type: "text", text }], details };
+  return { content: [{ type: "text", text }], details, structuredContent };
 }
 
 interface PartialUpdater {
@@ -254,15 +235,20 @@ function createPartialUpdater(
   };
 }
 
-export function registerBashTool(pi: ExtensionAPI, manager: BashTaskManager): void {
+export function registerBashTool(
+  pi: ExtensionAPI,
+  manager: TaskManager,
+  localShell: LocalShellTasks,
+): void {
   pi.registerTool<typeof bashSchema, BashToolDetails>({
     name: "bash",
     label: "bash",
     description:
-      "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first); larger output is saved to a temp file and returned as a <persisted-output> preview. Optionally provide a timeout in seconds; on timeout a foreground command keeps running in the background. Set run_in_background to true to run the command in the background and return immediately.",
+      "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first); larger output is saved to a temp file and the truncation notice includes the file path. Optionally provide a timeout in seconds; on timeout a foreground command keeps running in the background. Interrupting the tool call stops the command. Set run_in_background to true to run the command in the background and return immediately.",
     promptSnippet: BASH_PROMPT_SNIPPET,
     promptGuidelines: BASH_PROMPT_GUIDELINES,
     parameters: bashSchema,
+    outputSchema: bashOutputSchema,
     constrainedSampling: { type: "json_schema", strict: "prefer" },
 
     async execute(toolCallId, params, signal, onUpdate, ctx) {
@@ -275,7 +261,7 @@ export function registerBashTool(pi: ExtensionAPI, manager: BashTaskManager): vo
       }
       const timeoutMs = resolveTimeoutMs(params.timeout);
       manager.setUiContext(ctx);
-      const taskId = manager.createTaskId();
+      const taskId = manager.createTaskId("local_bash");
       const job = new BashJob({
         taskId,
         command: params.command,
@@ -287,7 +273,7 @@ export function registerBashTool(pi: ExtensionAPI, manager: BashTaskManager): vo
       const env = buildSessionEnv(ctx);
 
       if (params.run_in_background) {
-        manager.trackBackground(job);
+        localShell.trackBackground(job);
         job.start(env);
         return backgroundStartedResult(job);
       }
@@ -296,11 +282,11 @@ export function registerBashTool(pi: ExtensionAPI, manager: BashTaskManager): vo
       job.onOutput = updater.schedule;
       if (onUpdate) onUpdate({ content: [], details: {} });
 
-      manager.trackForeground(job);
+      localShell.trackForeground(job);
       job.start(env);
       const hintTimer = setTimeout(() => {
         if (!job.isSettled && !job.backgrounded) {
-          safeSetStatus(ctx, "claude-bash-hint", "ctrl+b to run in background");
+          safeSetStatus(ctx, "claude-bash-hint", "ctrl+shift+b to run in background");
         }
       }, BACKGROUND_HINT_DELAY_MS);
       hintTimer.unref();
@@ -343,19 +329,16 @@ export function registerBashTool(pi: ExtensionAPI, manager: BashTaskManager): vo
           return await buildForegroundResult(job, job.settlement!);
         }
 
-        if (outcome === "timeout") {
-          manager.promoteToBackground(job);
-          return backgroundStartedResult(
-            job,
-            `Command exceeded the ${params.timeout}s timeout and was moved to the background.`,
-          );
+        if (outcome === "aborted") {
+          // User interrupt (Esc or steering): stop the command, like pi's built-in bash.
+          job.kill("aborted");
+          return await buildForegroundResult(job, await job.done);
         }
 
-        // Interrupted (e.g. the user submitted a new message): never kill.
-        manager.promoteToBackground(job);
+        localShell.promoteToBackground(job);
         return backgroundStartedResult(
           job,
-          "Command was interrupted and moved to the background.",
+          `Command exceeded the ${params.timeout}s timeout and was moved to the background.`,
         );
       } finally {
         updater.stop();

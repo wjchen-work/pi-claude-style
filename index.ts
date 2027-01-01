@@ -13,7 +13,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerBackgroundBash } from "./extensions/background-bash/index.ts";
+import { registerTasks } from "./extensions/tasks/index.ts";
 import { registerBtwCommand } from "./extensions/btw/index.ts";
 import { registerExitCommand } from "./extensions/exit.ts";
 import { registerMarkdownTransforms } from "./extensions/markdown.ts";
@@ -21,7 +21,7 @@ import { registerThinkingDisplay } from "./extensions/thinking.ts";
 import { registerToolStyle } from "./extensions/tool-style/index.ts";
 
 export default function claudeStyleExtension(pi: ExtensionAPI) {
-  registerBackgroundBash(pi);
+  registerTasks(pi);
   registerBtwCommand(pi);
   registerExitCommand(pi);
   registerMarkdownTransforms(pi);

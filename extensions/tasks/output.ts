@@ -1,13 +1,14 @@
 /**
- * Output capture for the background-capable bash tool.
+ * Output storage for background tasks.
  *
- * Every job streams its combined stdout/stderr to a log file while keeping a
- * bounded rolling tail in memory. The tail is what the model and the TUI see
- * (pi's usual 2000-line / 50KB tail truncation); the file holds the complete
- * output so it can be read later, even by another session.
+ * Every task streams its combined output to a log file under the temp
+ * directory while a task type may additionally keep a bounded rolling tail in
+ * memory (see `OutputCapture`). Model-facing output uses pi's usual 2000-line /
+ * 50KB tail truncation; the file holds the complete output so `TaskOutput` and
+ * structured output callers can read it later.
  *
- * Mirrors pi's internal `OutputAccumulator`, which is not exported from the
- * package, and adds snapshot/restore helpers for background tasks.
+ * Mirrors pi's internal `OutputAccumulator` (not exported from the package),
+ * and adds snapshot/restore/structured-output helpers for background tasks.
  */
 
 import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
@@ -21,6 +22,7 @@ import {
   truncateTail,
   type TruncationResult,
 } from "@earendil-works/pi-coding-agent";
+import { errorMessage } from "../shared/text.ts";
 
 /** Output limit for a single task's log file; further output is dropped instead of killing the process. */
 export const MAX_OUTPUT_FILE_BYTES = 5 * 1024 * 1024 * 1024;
@@ -41,7 +43,7 @@ export interface FileOutputSnapshot {
 
 /** Where a task's full output lives. */
 export function createOutputPath(taskId: string): string {
-  const dir = join(tmpdir(), "pi-claude-bash");
+  const dir = join(tmpdir(), "pi-claude-tasks");
   mkdirSync(dir, { recursive: true });
   return join(dir, `${taskId}.log`);
 }
@@ -165,7 +167,7 @@ export class OutputCapture {
           this.stream.end();
           await finished(this.stream);
         } catch (error) {
-          this.writeError ??= error instanceof Error ? error.message : String(error);
+          this.writeError ??= errorMessage(error);
         }
       })();
     }
@@ -263,13 +265,36 @@ export async function readOutputFileSnapshot(outputPath: string): Promise<FileOu
   }
 }
 
-/** Read up to `maxBytes` from the start of a task's log file (preview for persisted output). */
-export async function readOutputFileHead(outputPath: string, maxBytes: number): Promise<string> {
+/**
+ * Read the full log up to `maxBytes` for structured output. When larger, read
+ * the head and tail halves separated by an omitted-bytes marker (same shape
+ * as pi's built-in structured bash output).
+ */
+export async function readOutputFileFull(
+  outputPath: string,
+  maxBytes: number,
+): Promise<{ content: string; truncated: boolean }> {
   const file = await open(outputPath, "r");
   try {
-    const buffer = Buffer.alloc(maxBytes);
-    const { bytesRead } = await file.read(buffer, 0, maxBytes, 0);
-    return new TextDecoder().decode(buffer.subarray(0, bytesRead));
+    const size = (await file.stat()).size;
+    if (size <= maxBytes) {
+      return { content: new TextDecoder().decode(await file.readFile()), truncated: false };
+    }
+    const headBytes = Math.floor(maxBytes / 2);
+    const tailBytes = maxBytes - headBytes;
+    const head = Buffer.alloc(headBytes);
+    const tail = Buffer.alloc(tailBytes);
+    await file.read(head, 0, headBytes, 0);
+    await file.read(tail, 0, tailBytes, size - tailBytes);
+    const headText = new TextDecoder().decode(head, { stream: true });
+    let tailStart = 0;
+    while (tailStart < tail.length && (tail[tailStart]! & 0xc0) === 0x80) tailStart++;
+    const tailText = new TextDecoder().decode(tail.subarray(tailStart));
+    const omitted = size - headBytes - tailBytes;
+    return {
+      content: `${headText}\n\n[... ${omitted} bytes omitted ...]\n\n${tailText}`,
+      truncated: true,
+    };
   } finally {
     await file.close();
   }

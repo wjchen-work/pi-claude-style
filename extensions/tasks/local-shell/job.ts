@@ -7,16 +7,18 @@
  * killing behave exactly like pi's built-in bash tool. This class only adds
  * output capture and a lifecycle that a job can outlive its tool call.
  *
- * A running job is only ever killed by an explicit `bash_kill` (or internal
- * abort when the user explicitly kills a task). Timeouts, tool-call
- * interruptions and session teardown move/detach the job instead.
+ * A foreground job is killed when the tool call is aborted by the user, a
+ * background job is killed by `TaskStop` / `/tasks stop`, and all remaining
+ * jobs are killed on session shutdown. Only a timeout moves a foreground job
+ * to the background.
  */
 
 import {
   createLocalBashOperations,
   type BashOperations,
 } from "@earendil-works/pi-coding-agent";
-import { createOutputPath, OutputCapture, type OutputSnapshot } from "./output.ts";
+import { errorMessage } from "../../shared/text.ts";
+import { createOutputPath, OutputCapture, type OutputSnapshot } from "../output.ts";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const MAX_TIMEOUT_SECONDS = MAX_TIMEOUT_MS / 1000;
@@ -134,7 +136,7 @@ export class BashJob {
     resolve?.();
   }
 
-  /** Kill the process tree (explicit `bash_kill` only). */
+  /** Kill the process tree (explicit `TaskStop` only). */
   kill(reason: "killed" | "aborted" = "killed"): void {
     if (this.settlementValue) return;
     this.killReason ??= reason;
@@ -182,7 +184,7 @@ export class BashJob {
         };
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       if (message === "aborted") {
         settlement = {
           status: "killed",

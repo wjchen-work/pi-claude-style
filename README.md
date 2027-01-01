@@ -33,23 +33,29 @@ Claude Code style behaviors to pi.
   `Successfully loaded skill`), and the timing summary, and generic tools show
   `key: value` argument summaries. Tools from other extensions that draw
   themselves keep their own renderers.
-- **Claude Code style background bash tasks** — replaces the built-in `bash`
-  tool with `run_in_background` and `description` parameters: background
-  commands return a task ID and output file path immediately and notify the
-  model with a `<task_notification>` message when they finish. Adds
-  `bash_output` (read output and optionally wait for completion), `bash_kill`
-  (stop a task's process tree) and `/tasks` (alias `/bashes`) to list and
-  manage tasks. Running commands are never killed automatically: foreground
-  commands that time out or are interrupted move to the background and keep
-  running, and `Ctrl+B` moves a foreground command to the background after 2s
-  (keeping its normal editor behavior when nothing is running). Only
-  `bash_kill` or `/tasks stop` stops a process tree. Background commands that
-  produce no output for 45s with a prompt-like tail trigger a stall
-  notification; outputs over 30,000 characters return a Claude Code style
-  `<persisted-output>` preview (first 2KB) with the full output path, and the
-  log file caps at 5GB by dropping further output instead of killing the
-  process. Task state is persisted in session entries so unfinished tasks are
-  marked interrupted on resume (running processes are not killed).
+- **Claude Code style background tasks** — split like Claude Code's task layer into a
+  shared task framework (task IDs, state persistence and branch rebuild,
+  completion/stall notifications, waiting and stopping) plus per-type task
+  implementations (`TaskImplementation`). The built-in `local_bash` type
+  replaces the built-in `bash` tool with `run_in_background` and `description`
+  parameters: background commands return a task ID and output file path
+  immediately and notify the model with a plain-text message when they finish.
+  Adds the generic `TaskOutput` (read any background task's output and
+  optionally wait for completion), `TaskStop` (stop a background task; accepts
+  the deprecated `shell_id` parameter) and `/tasks` (alias `/bashes`) to list
+  and manage tasks.
+  Running commands follow pi's lifecycle: a foreground command that exceeds
+  its timeout moves to the background and keeps running, while interrupting
+  the tool call (Esc or steering) stops the command and kills its process
+  tree. `Ctrl+Shift+B` moves running foreground command(s) to the background
+  (registered as a pi shortcut; a hint appears after 2s). Process trees are
+  killed by `TaskStop`, `/tasks stop`, or session shutdown (`quit`, `new`,
+  `resume`, `fork`, `reload`); tasks are session-scoped and state is rebuilt
+  from the active session branch. Background commands that produce no output
+  for 45s with a prompt-like tail trigger a stall notification; model-facing
+  output follows pi's conventions (2000-line / 50KB tail truncation, temp-file
+  pointer, matching `structuredContent`), and the log file caps at 5GB by
+  dropping further output instead of killing the process.
 - **Claude Code style `/btw` side questions** — `/btw <question>` asks a
   quick side question about the current conversation on the active model
   without interrupting the main agent or adding anything to the transcript.
@@ -144,6 +150,8 @@ npm run lint:fix   # eslint . --fix
 ├── themes/           # Claude Code pi themes (dark / light / *-ansi)
 └── extensions/       # feature implementation (grouped by concern)
     ├── shared/       # cross-feature helpers (Claude Code glyphs, keys, text, safe UI)
+    ├── tasks/        # background task framework (TaskManager / TaskOutput / TaskStop / tasks)
+    │   └── local-shell/  # local_bash task type (bash tool and shell jobs)
     ├── btw/          # Claude Code style /btw side question
     ├── exit.ts       # /exit alias
     ├── markdown.ts   # shared Markdown transformer dispatch

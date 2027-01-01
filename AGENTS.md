@@ -13,7 +13,7 @@
 | 思考内容展示 | `extensions/thinking.ts` | 仅显示最后一次思考链，`∴ Thinking…` 标题，尾部 5 行滚动，结束后停留 30 秒 |
 | Markdown 转换分发 | `extensions/markdown.ts` | 扩展只有一个 Markdown transformer，按 `messageType` 分发 |
 | 工具调用/结果渲染 | `extensions/tool-style/` | 通过 `pi.registerToolRenderer()` 全局接管工具行渲染 |
-| 后台 Bash 任务 | `extensions/background-bash/` | 替换内置 `bash` 工具，新增 `bash_output` / `bash_kill` / `/tasks` |
+| 后台任务框架 | `extensions/tasks/` | 通用 TaskManager + TaskImplementation 分层（`local_bash` 类型替换内置 `bash` 工具），新增 `TaskOutput` / `TaskStop` / `/tasks` |
 | `/btw` 侧边提问 | `extensions/btw/` | 不打断主对话的临时问答 UI |
 | `/exit` 别名 | `extensions/exit.ts` | `/quit` 的别名 |
 | 主题 | `themes/*.json` | Claude Code 风格深/浅色与 ANSI 16 色主题 |
