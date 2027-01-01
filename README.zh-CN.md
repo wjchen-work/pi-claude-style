@@ -41,6 +41,27 @@
   `ultrathink` 关键字逐字符以彩虹色高亮；超过 10,000 字符的长消息折叠为
   首尾预览并显示 `… +N lines …` 提示，与 Claude Code 的 `UserPromptMessage`
   一致。
+- **Claude Code 主题配色** —— 随包提供四套 pi 主题：`claude-code-dark`、
+  `claude-code-light`、`claude-code-dark-ansi`、`claude-code-light-ansi`。
+  真彩色与 256 色终端使用常规主题，16 色终端使用对应的 `*-ansi` 主题
+  （对应 Claude Code 的 `dark-ansi` / `light-ansi`）。配色覆盖品牌橙、
+  权限/建议蓝紫、成功/错误/警告语义色、用户消息背景、diff 颜色与语法高亮。
+
+## 主题配色
+
+在 pi 的 `/settings` → **Theme** 中选择主题。需要跟随终端明暗自动切换时，
+可配置主题对 `claude-code-light/claude-code-dark`。
+
+| 主题 | 明暗 | 终端 |
+|---|---|---|
+| `claude-code-dark` | 深色 | truecolor / 256 色 |
+| `claude-code-light` | 浅色 | truecolor / 256 色 |
+| `claude-code-dark-ansi` | 深色 | 16 色 |
+| `claude-code-light-ansi` | 浅色 | 16 色 |
+
+深色与浅色调色板取自 Claude Code 自身的主题定义（品牌 `claude` 橙、
+`suggestion` / `permission` 蓝紫、`success`、`error`、`warning`、
+用户消息与选区背景、diff 颜色及语法高亮角色）。
 
 ## 📦 安装
 
@@ -101,6 +122,7 @@ npm run lint:fix   # eslint . --fix
 ```
 .
 ├── index.ts          # 扩展入口（registerTool / registerCommand / pi.on）
+├── themes/           # Claude Code pi 主题（dark / light / *-ansi）
 └── src/              # 功能实现（按需添加）
     ├── markdown.ts   # 共享 Markdown 转换器分发
     ├── thinking.ts   # Claude Code 风格思考内容展示

@@ -36,6 +36,30 @@ Claude Code style behaviors to pi.
   character, and prompts longer than 10,000 characters collapse to a
   head/tail preview with an `… +N lines …` notice, matching Claude Code's
   `UserPromptMessage`.
+- **Claude Code themes** — the package ships four pi themes derived from
+  Claude Code's palette: `claude-code-dark`, `claude-code-light`,
+  `claude-code-dark-ansi`, and `claude-code-light-ansi`. Use the regular
+  themes on truecolor and 256-color terminals; the `*-ansi` variants mirror
+  Claude Code's 16-color themes (`dark-ansi` / `light-ansi`). Theme colors
+  cover the brand orange, permission blue-purple, semantics (success / error /
+  warning), user message background, diff colors, and syntax highlighting.
+
+## Themes
+
+Select a theme from `/settings` → **Theme**. To follow the terminal's
+light/dark appearance, use the pair `claude-code-light/claude-code-dark`.
+
+| Theme | Appearance | Terminal |
+|---|---|---|
+| `claude-code-dark` | dark | truecolor / 256-color |
+| `claude-code-light` | light | truecolor / 256-color |
+| `claude-code-dark-ansi` | dark | 16-color |
+| `claude-code-light-ansi` | light | 16-color |
+
+The light and dark palettes follow Claude Code's own theme definitions
+(brand `claude` orange, `suggestion` / `permission` blue-purple, `success`,
+`error`, `warning`, user message and selection backgrounds, diff colors, and
+syntax roles).
 
 ## Install
 
@@ -95,6 +119,7 @@ npm run lint:fix   # eslint . --fix
 ```
 .
 ├── index.ts          # extension entry point (registerTool / registerCommand / pi.on)
+├── themes/           # Claude Code pi themes (dark / light / *-ansi)
 └── src/              # feature implementation (add as needed)
     ├── markdown.ts    # shared Markdown transformer dispatch
     ├── thinking.ts   # Claude Code style thinking display
