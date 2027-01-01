@@ -45,6 +45,8 @@ export interface TaskStateBase {
   startTime: number;
   endTime?: number;
   exitCode?: number | null;
+  /** Non-error meaning of a non-zero exit code (e.g. "No matches found"). */
+  exitCodeInterpretation?: string;
   error?: string;
   outputFile: string;
   /** True once the completion notification was delivered or suppressed. */

@@ -27,7 +27,14 @@ Claude Code style behaviors to pi.
   `Found 3 files`, `(No output)`), colored diffs, and dim
   `… +N lines (ctrl+e to expand)` hints for collapsed output. Reading a
   `SKILL.md` renders like Claude Code's Skill tool: `● Skill(name)` with
-  `  ⎿  Successfully loaded skill` (or `Initializing…` while running). MCP
+  `  ⎿  Successfully loaded skill` (or `Initializing…` while running). Bash
+  calls show the model's `description` or a first-line `# comment` while
+  collapsed (the full command when expanded), `sed -i` edits render like
+  `Update(path)`, empty results distinguish `Done` / `(No output)` /
+  exit-code meanings (`No matches found`), image output renders as
+  `[Image data detected and sent to the model]`, and read/search/list
+  commands collapse to a one-line summary (`Read 42 lines`,
+  `Searched 12 lines`, `Listed 8 entries`). MCP
   tools are labeled `server/tool`, `codemode` shows the script preview, its
   nested tool calls (the latest calls stay visible while collapsed, and a
   nested `read` of a `SKILL.md` renders as `Skill(name)` with
@@ -41,7 +48,13 @@ Claude Code style behaviors to pi.
   replaces the built-in `bash` tool with `run_in_background` and `description`
   parameters: background commands return a task ID and output file path
   immediately and notify the model with a plain-text message when they finish.
-  Adds the generic `TaskOutput` (read any background task's output and
+  The tool follows Claude Code's Bash semantics: command-specific exit codes
+  (`grep`/`rg`, `diff`, `find`, `test` exit 1 is not an error and carries an
+  interpretation in details), silent commands reported as `Done`, data-URI
+  image output returned as an image content block, leading `sleep N` (N >= 2)
+  rejected with backgrounding guidance, and background messages that
+  distinguish explicit, timeout and manually backgrounded commands. Adds the
+  generic `TaskOutput` (read any background task's output and
   optionally wait for completion), `TaskStop` (stop a background task; accepts
   the deprecated `shell_id` parameter) and `/tasks` (alias `/bashes`) to list
   and manage tasks.
@@ -49,7 +62,10 @@ Claude Code style behaviors to pi.
   its timeout moves to the background and keeps running, while interrupting
   the tool call (Esc or steering) stops the command and kills its process
   tree. `Ctrl+Shift+B` moves running foreground command(s) to the background
-  (registered as a pi shortcut; a hint appears after 2s). Process trees are
+  (registered as a pi shortcut; a hint appears after 2s). Progress updates are
+  throttled to 500ms and report elapsed time and the timeout; a command that
+  finishes while being backgrounded reports its own result and suppresses the
+  duplicate completion notification. Process trees are
   killed by `TaskStop`, `/tasks stop`, or session shutdown (`quit`, `new`,
   `resume`, `fork`, `reload`); tasks are session-scoped and state is rebuilt
   from the active session branch. Background commands that produce no output
@@ -177,7 +193,7 @@ npm run lint:fix   # eslint . --fix
     │   ├── ask-user-question/  # AskUserQuestion tool, interactive dialog and renderers
     │   ├── todo-write/         # TodoWrite tool, branch state, task renderer and editor widget
     │   ├── tasks/    # background task framework + local_bash (bash / TaskOutput / TaskStop)
-    │   │   └── local-shell/  # bash tool and shell jobs
+    │   │   └── local-shell/  # bash tool, shell jobs, command semantics/classification and image output
     │   └── tool-style/  # Claude Code style tool call/result rendering
     │       ├── renderers/  # per-tool renderers (built-ins / codemode / generic)
     │       └── ...         # types, components, text/path/cache and shared render kit

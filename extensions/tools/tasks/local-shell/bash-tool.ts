@@ -2,10 +2,15 @@
  * Background-capable replacement for pi's built-in `bash` tool.
  *
  * Keeps pi's schema, output conventions (seconds timeout, 2000-line / 50KB
- * tail truncation, temp-file pointer) and structuredContent shape, and adds
- * background fields and behavior:
+ * tail truncation, temp-file pointer) and structuredContent shape, and follows
+ * Claude Code's Bash tool where it improves the result:
  *
- * - `description`: concise summary used in notifications and UI;
+ * - command-specific exit code semantics (`grep`/`diff`/`find`/`test` exit 1
+ *   is not an error) and non-error interpretations in details;
+ * - `noOutputExpected` / read-search-list classification stored in details for
+ *   the renderer, so it never re-parses historical commands;
+ * - data-URI image output returned as an image content block;
+ * - validation blocking leading `sleep N` (N >= 2) foreground polls;
  * - `run_in_background`: start and return immediately with a task id and
  *   output file path, then notify the model when the command finishes;
  * - timeout expiry moves a foreground command to the background (Ctrl+Shift+B
@@ -22,7 +27,14 @@ import {
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import { safeSetStatus } from "../../../shared/ui.ts";
-import { appendStatus, truncationNotice } from "./result-format.ts";
+import {
+  classifyBashCommand,
+  type BashCommandKind,
+  isSilentBashCommand,
+} from "./command-classify.ts";
+import { detectBlockedSleepPattern } from "./command-semantics.ts";
+import { extractImageOutput } from "./image-output.ts";
+import { appendStatus, stripEmptyLines, truncationNotice } from "./result-format.ts";
 import { BashJob, resolveTimeoutMs, type BashSettlement } from "./job.ts";
 import type { TaskManager } from "../manager.ts";
 import type { TaskStatus } from "../types.ts";
@@ -30,7 +42,8 @@ import type { LocalShellTasks } from "./index.ts";
 import { readOutputFileFull, removeOutputFile, type OutputSnapshot } from "../output.ts";
 import { buildSessionEnv } from "./session-env.ts";
 
-const BASH_UPDATE_THROTTLE_MS = 100;
+/** Streaming progress updates sent to the TUI; Claude Code ticks at about 1s. */
+const BASH_UPDATE_THROTTLE_MS = 500;
 /** Output limit of `structuredContent.output`, matching pi's built-in bash tool. */
 const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
 /** Delay before showing the background hint while a foreground command runs. */
@@ -42,6 +55,24 @@ export interface BashToolDetails extends PiBashToolDetails {
   outputPath?: string;
   status?: TaskStatus;
   exitCode?: number | null;
+  /** True when the user manually moved a running foreground command to the background. */
+  backgroundedByUser?: boolean;
+  /** Non-error meaning of a non-zero exit code (e.g. "No matches found" for grep). */
+  exitCodeInterpretation?: string;
+  /** True when the command is expected to produce no output on success. */
+  noOutputExpected?: boolean;
+  /** True when stdout was a data-URI image and was returned as an image block. */
+  isImage?: boolean;
+  /** Read/search/list classification, computed once for compact collapsed rendering. */
+  search?: boolean;
+  read?: boolean;
+  list?: boolean;
+  /** Caller-provided timeout in seconds, echoed for progress display. */
+  timeoutSeconds?: number;
+  /** Seconds elapsed so far, present on streaming progress updates. */
+  elapsedSeconds?: number;
+  /** True when input validation rejected the command before running it. */
+  blocked?: boolean;
 }
 
 const bashSchema = Type.Object({
@@ -54,8 +85,19 @@ const bashSchema = Type.Object({
   ),
   description: Type.Optional(
     Type.String({
-      description:
-        "Clear, concise description of what this command does in active voice (used in background notifications and task summaries).",
+      description: `Clear, concise description of what this command does in active voice. Never use words like "complex" or "risk" in the description - just describe what it does.
+
+For simple commands (git, npm, standard CLI tools), keep it brief (5-10 words):
+- ls → "List files in current directory"
+- git status → "Show working tree status"
+- npm install → "Install package dependencies"
+
+For commands that are harder to parse at a glance (piped commands, obscure flags, etc.), add enough context to clarify what it does:
+- find . -name "*.tmp" -exec rm {} \\; → "Find and delete all .tmp files recursively"
+- git reset --hard origin/main → "Discard all local changes and match remote main"
+- curl -s url | jq '.data[]' → "Fetch JSON from URL and extract data array elements"
+
+Used in background notifications, task summaries and the tool call display.`,
     }),
   ),
   run_in_background: Type.Optional(
@@ -84,6 +126,11 @@ const BASH_PROMPT_GUIDELINES = [
   "You can use the `run_in_background` parameter to run a command in the background. Only use this if you don't need the result immediately and are OK being notified when it completes later. You do not need to check the output right away - you'll be notified when it finishes. Do not use '&' at the end of the command when using this parameter.",
   "Use `TaskOutput` to read a background task's output (optionally waiting for it to finish) and `TaskStop` to stop a running background task.",
   "A foreground command that exceeds its timeout is moved to the background and keeps running. Interrupting a foreground tool call (Esc or steering) stops the command.",
+  "When issuing multiple commands: make multiple bash tool calls in a single message if they are independent and can run in parallel; chain dependent commands with '&&'; use ';' only when you don't care whether earlier commands fail; do not use newlines to separate commands (newlines are fine inside quoted strings).",
+  "Quote file paths that contain spaces with double quotes, and prefer absolute paths over using `cd` so the working directory stays stable throughout the session.",
+  "Avoid unnecessary sleeps and polling loops: long-running commands belong in the background (`run_in_background`), and a leading `sleep N` with N >= 2 is rejected. If a genuine delay is needed (rate limiting, deliberate pacing), keep it under 2 seconds.",
+  "Prefer dedicated tools over shell equivalents when they fit: `read` instead of cat/head/tail, `edit`/`write` instead of sed/awk/echo redirection, and `grep`/`find`/`ls` instead of shell search commands.",
+  "For git: never run destructive commands (push --force, reset --hard, checkout --, clean -f, branch -D) unless the user explicitly requests them; never skip hooks (--no-verify) unless asked; prefer creating new commits over amending, and only commit when the user explicitly asks.",
 ];
 
 function formatDescription(command: string, description: string | undefined): string {
@@ -94,19 +141,49 @@ function formatDescription(command: string, description: string | undefined): st
   return singleLine.length > 80 ? `${singleLine.slice(0, 77)}...` : singleLine;
 }
 
+interface ShellInfo {
+  timeoutSeconds: number | undefined;
+  noOutputExpected: boolean;
+  kind: BashCommandKind;
+}
+
+/** Static result details shared by foreground results. */
+function shellDetails(info: ShellInfo): BashToolDetails {
+  const details: BashToolDetails = {};
+  if (info.timeoutSeconds !== undefined) details.timeoutSeconds = info.timeoutSeconds;
+  if (info.noOutputExpected) details.noOutputExpected = true;
+  if (info.kind.isSearch) details.search = true;
+  if (info.kind.isRead) details.read = true;
+  if (info.kind.isList) details.list = true;
+  return details;
+}
+
 function backgroundStartedResult(
   job: BashJob,
-  reason?: string,
+  timeoutSeconds: number | undefined,
 ): AgentToolResult<BashToolDetails> {
-  const lead = reason ? `${reason} ` : "";
-  const text = `${lead}Command running in background with ID: ${job.taskId}. Output is being written to: ${job.outputPath}. You will be notified when it completes; use TaskOutput to read the output or wait for it.`;
+  const outputPath = job.outputPath;
+  let text: string;
+  switch (job.backgroundCause) {
+    case "timeout":
+      text = `Command exceeded the ${timeoutSeconds}s timeout and was moved to the background with ID: ${job.taskId}. Output is being written to: ${outputPath}. You will be notified when it completes; use TaskOutput to read the output or wait for it.`;
+      break;
+    case "user":
+      text = `Command was manually backgrounded by user with ID: ${job.taskId}. Output is being written to: ${outputPath}. You will be notified when it completes; use TaskOutput to read the output or wait for it.`;
+      break;
+    case "explicit":
+      text = `Command running in background with ID: ${job.taskId}. Output is being written to: ${outputPath}. You will be notified when it completes; use TaskOutput to read the output or wait for it.`;
+      break;
+  }
   return {
     content: [{ type: "text", text }],
     details: {
       backgroundTaskId: job.taskId,
       backgrounded: true,
-      outputPath: job.outputPath,
+      outputPath,
       status: "running",
+      ...(job.backgroundCause === "user" ? { backgroundedByUser: true } : {}),
+      ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
     },
     structuredContent: {
       output: text,
@@ -132,35 +209,61 @@ async function readStructuredOutput(
 async function buildForegroundResult(
   job: BashJob,
   settlement: BashSettlement,
+  info: ShellInfo,
 ): Promise<AgentToolResult<BashToolDetails>> {
   const snapshot = job.snapshot();
   const truncation = snapshot.truncation;
   const fileError = job.fileError();
   const fileCapped = job.capture.fileWasCapped();
-  const outputError = fileError ?? (fileCapped ? "Output exceeded 5GB and further output was not saved" : undefined);
+  const outputError =
+    fileError ?? (fileCapped ? "Output exceeded 5GB and further output was not saved" : undefined);
 
-  const details: BashToolDetails = {};
+  const details = shellDetails(info);
   if (truncation.truncated) details.truncation = truncation;
-
-  let text: string;
-  if (truncation.truncated && !outputError) {
-    details.fullOutputPath = job.outputPath;
-    text =
-      (truncation.content || "(no output)") +
-      truncationNotice(truncation, snapshot.lastLineBytes, job.outputPath, undefined);
-  } else {
-    if (outputError) details.fullOutputError = outputError;
-    text = truncation.content || "(no output)";
+  if (settlement.interpretation !== undefined) {
+    details.exitCodeInterpretation = settlement.interpretation;
   }
 
   if (settlement.status === "killed") {
-    throw new Error(appendStatus(truncation.content, settlement.failure ?? "Command was stopped"));
+    throw new Error(appendStatus(stripEmptyLines(truncation.content), settlement.failure ?? "Command was stopped"));
   }
 
   if (settlement.status === "failed" && settlement.exitCode === null) {
     if (!truncation.truncated) void removeOutputFile(job.outputPath);
-    const failureText = appendStatus(truncation.content, settlement.failure ?? "Command failed");
+    const failureText = appendStatus(stripEmptyLines(truncation.content), settlement.failure ?? "Command failed");
     return { content: [{ type: "text", text: failureText }], details, isError: true };
+  }
+
+  if (settlement.status === "completed") {
+    const image = await extractImageOutput(job.outputPath, snapshot);
+    if (image) {
+      void removeOutputFile(job.outputPath);
+      return {
+        content: [
+          { type: "text", text: `Command produced image output [${image.mimeType}]` },
+          { type: "image", data: image.data, mimeType: image.mimeType },
+        ],
+        details: { ...details, isImage: true },
+        structuredContent: {
+          output: `[image output: ${image.mimeType}]`,
+          truncated: false,
+          exit_code: settlement.exitCode ?? 0,
+          wall_time_seconds: Math.round((Date.now() - job.startedAt) / 100) / 10,
+        },
+      };
+    }
+  }
+
+  const body = stripEmptyLines(truncation.content);
+  let text: string;
+  if (truncation.truncated && !outputError) {
+    details.fullOutputPath = job.outputPath;
+    text =
+      (body || "(no output)") +
+      truncationNotice(truncation, snapshot.lastLineBytes, job.outputPath, undefined);
+  } else {
+    if (outputError) details.fullOutputError = outputError;
+    text = body || settlement.interpretation || "(no output)";
   }
 
   const fullOutput = await readStructuredOutput(job, snapshot);
@@ -196,6 +299,7 @@ interface PartialUpdater {
 /** Throttled streaming snapshots so the TUI can show output while a foreground command runs. */
 function createPartialUpdater(
   job: BashJob,
+  timeoutSeconds: number | undefined,
   onUpdate: AgentToolUpdateCallback<BashToolDetails> | undefined,
 ): PartialUpdater {
   if (!onUpdate) {
@@ -211,7 +315,10 @@ function createPartialUpdater(
     dirty = false;
     lastEmitAt = Date.now();
     const snapshot = job.snapshot();
-    const details: BashToolDetails = {};
+    const details: BashToolDetails = {
+      elapsedSeconds: Math.floor((Date.now() - job.startedAt) / 1000),
+      ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+    };
     if (snapshot.truncation.truncated) details.truncation = snapshot.truncation;
     if (snapshot.truncation.truncated && !job.fileError()) details.fullOutputPath = job.outputPath;
     onUpdate({ content: [{ type: "text", text: snapshot.content }], details });
@@ -235,6 +342,12 @@ function createPartialUpdater(
   };
 }
 
+const SHELL_COMMAND_DESCRIPTION =
+  "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first); larger output is saved to a temp file and the truncation notice includes the file path. Optionally provide a timeout in seconds; on timeout a foreground command keeps running in the background. Interrupting the tool call stops the command. Set run_in_background to true to run the command in the background and return immediately.";
+
+const BLOCKED_SLEEP_GUIDANCE =
+  "Run long-running commands in the background with run_in_background: true — you will be notified when they finish. Do not poll in a sleep loop; if you genuinely need a delay (rate limiting, deliberate pacing), keep it under 2 seconds.";
+
 export function registerBashTool(
   pi: ExtensionAPI,
   manager: TaskManager,
@@ -243,8 +356,7 @@ export function registerBashTool(
   pi.registerTool<typeof bashSchema, BashToolDetails>({
     name: "bash",
     label: "bash",
-    description:
-      "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first); larger output is saved to a temp file and the truncation notice includes the file path. Optionally provide a timeout in seconds; on timeout a foreground command keeps running in the background. Interrupting the tool call stops the command. Set run_in_background to true to run the command in the background and return immediately.",
+    description: SHELL_COMMAND_DESCRIPTION,
     promptSnippet: BASH_PROMPT_SNIPPET,
     promptGuidelines: BASH_PROMPT_GUIDELINES,
     parameters: bashSchema,
@@ -259,7 +371,22 @@ export function registerBashTool(
           isError: true,
         };
       }
+      if (!params.run_in_background) {
+        const sleepPattern = detectBlockedSleepPattern(params.command);
+        if (sleepPattern !== null) {
+          return {
+            content: [{ type: "text", text: `Blocked: ${sleepPattern}. ${BLOCKED_SLEEP_GUIDANCE}` }],
+            details: { blocked: true },
+            isError: true,
+          };
+        }
+      }
       const timeoutMs = resolveTimeoutMs(params.timeout);
+      const info: ShellInfo = {
+        timeoutSeconds: params.timeout,
+        noOutputExpected: isSilentBashCommand(params.command),
+        kind: classifyBashCommand(params.command),
+      };
       manager.setUiContext(ctx);
       const taskId = manager.createTaskId("local_bash");
       const job = new BashJob({
@@ -273,14 +400,19 @@ export function registerBashTool(
       const env = buildSessionEnv(ctx);
 
       if (params.run_in_background) {
-        localShell.trackBackground(job);
+        localShell.trackBackground(job, "explicit");
         job.start(env);
-        return backgroundStartedResult(job);
+        return backgroundStartedResult(job, info.timeoutSeconds);
       }
 
-      const updater = createPartialUpdater(job, onUpdate);
+      const updater = createPartialUpdater(job, info.timeoutSeconds, onUpdate);
       job.onOutput = updater.schedule;
-      if (onUpdate) onUpdate({ content: [], details: {} });
+      if (onUpdate) {
+        onUpdate({
+          content: [],
+          details: info.timeoutSeconds !== undefined ? { timeoutSeconds: info.timeoutSeconds } : {},
+        });
+      }
 
       localShell.trackForeground(job);
       job.start(env);
@@ -317,29 +449,29 @@ export function registerBashTool(
         ]);
 
         if (outcome === "done") {
-          return await buildForegroundResult(job, job.settlement!);
+          if (job.backgrounded) job.reportedByTool = true;
+          return await buildForegroundResult(job, job.settlement!, info);
+        }
+
+        // The command already finished before the background/interrupt decision
+        // arrived: report the finished result and suppress the task notification.
+        if (job.isSettled) {
+          if (job.backgrounded) job.reportedByTool = true;
+          return await buildForegroundResult(job, job.settlement!, info);
         }
 
         if (outcome === "backgrounded") {
-          return backgroundStartedResult(job);
-        }
-
-        // The command already finished before the timeout/interrupt arrived.
-        if (job.isSettled) {
-          return await buildForegroundResult(job, job.settlement!);
+          return backgroundStartedResult(job, info.timeoutSeconds);
         }
 
         if (outcome === "aborted") {
           // User interrupt (Esc or steering): stop the command, like pi's built-in bash.
           job.kill("aborted");
-          return await buildForegroundResult(job, await job.done);
+          return await buildForegroundResult(job, await job.done, info);
         }
 
-        localShell.promoteToBackground(job);
-        return backgroundStartedResult(
-          job,
-          `Command exceeded the ${params.timeout}s timeout and was moved to the background.`,
-        );
+        localShell.promoteToBackground(job, "timeout");
+        return backgroundStartedResult(job, info.timeoutSeconds);
       } finally {
         updater.stop();
         job.onOutput = undefined;

@@ -19,11 +19,15 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { errorMessage } from "../../../shared/text.ts";
 import { createOutputPath, OutputCapture, type OutputSnapshot } from "../output.ts";
+import { interpretCommandExit } from "./command-semantics.ts";
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const MAX_TIMEOUT_SECONDS = MAX_TIMEOUT_MS / 1000;
 
 export type BashJobFinalStatus = "completed" | "failed" | "killed";
+
+/** Why a job is running as a background task. */
+export type BashBackgroundCause = "explicit" | "timeout" | "user";
 
 /** Resolved outcome of a job, whether it ran in the foreground or background. */
 export interface BashSettlement {
@@ -31,6 +35,8 @@ export interface BashSettlement {
   exitCode: number | null;
   /** Why the job was killed or failed before/without a meaningful exit code. */
   failure?: string;
+  /** Non-error meaning of a non-zero exit code (e.g. "No matches found" for grep exit 1). */
+  interpretation?: string;
 }
 
 /** Validate a timeout in seconds (pi's bash tool convention) and return milliseconds. */
@@ -73,6 +79,15 @@ export class BashJob {
 
   /** True once the job has been promoted/started as a background task. */
   backgrounded = false;
+
+  /** Why the job was backgrounded (set by {@link markBackgrounded}). */
+  backgroundCause: BashBackgroundCause = "explicit";
+
+  /**
+   * Set by the waiting foreground tool call when it reports a settled job's
+   * result itself, suppressing the duplicate completion notification.
+   */
+  reportedByTool = false;
 
   /** Called after each output chunk is captured (used for throttled progress updates). */
   onOutput: (() => void) | undefined;
@@ -129,8 +144,10 @@ export class BashJob {
   }
 
   /** Mark the job as running in the background and wake any waiting foreground tool call. */
-  markBackgrounded(): void {
+  markBackgrounded(cause: BashBackgroundCause): void {
+    if (this.backgrounded) return;
     this.backgrounded = true;
+    this.backgroundCause = cause;
     const resolve = this.backgroundResolve;
     this.backgroundResolve = undefined;
     resolve?.();
@@ -178,9 +195,11 @@ export class BashJob {
           failure: "Command terminated without an exit code",
         };
       } else {
+        const semantics = interpretCommandExit(this.command, exitCode);
         settlement = {
-          status: exitCode === 0 ? "completed" : "failed",
+          status: semantics.isError ? "failed" : "completed",
           exitCode,
+          ...(semantics.message !== undefined ? { interpretation: semantics.message } : {}),
         };
       }
     } catch (error) {

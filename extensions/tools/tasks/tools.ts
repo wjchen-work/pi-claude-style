@@ -94,7 +94,9 @@ function buildOutputText(
   output: { content: string; truncated: boolean; error?: string },
 ): string {
   const exit =
-    state.exitCode !== undefined && state.exitCode !== null ? ` (exit code ${state.exitCode})` : "";
+    state.exitCode !== undefined && state.exitCode !== null
+      ? ` (exit code ${state.exitCode}${state.exitCodeInterpretation ? `: ${state.exitCodeInterpretation}` : ""})`
+      : "";
   const statusLine =
     retrievalStatus === "timeout" && state.status === "running"
       ? `Task ${state.id} (${state.type}) is still running (wait timed out).`

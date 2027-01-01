@@ -16,7 +16,7 @@ import {
   type TaskKillReason,
   type TaskImplementation,
 } from "../types.ts";
-import type { BashJob, BashSettlement } from "./job.ts";
+import type { BashBackgroundCause, BashJob, BashSettlement } from "./job.ts";
 import type { LocalShellTaskState } from "./state.ts";
 import { watchStall } from "./stall.ts";
 
@@ -47,11 +47,10 @@ export class LocalShellTasks implements TaskImplementation {
   }
 
   /** Move a running foreground job to the background. Returns false if it already finished. */
-  promoteToBackground(job: BashJob): boolean {
+  promoteToBackground(job: BashJob, cause: BashBackgroundCause = "user"): boolean {
     if (this.manager.isStopping()) return false;
     if (job.backgrounded || job.isSettled) return false;
-    this.trackBackground(job);
-    job.markBackgrounded();
+    this.trackBackground(job, cause);
     return true;
   }
 
@@ -69,8 +68,7 @@ export class LocalShellTasks implements TaskImplementation {
   }
 
   /** Register a job as a background task and wire its completion handler. */
-  trackBackground(job: BashJob): LocalShellTaskState {
-    job.backgrounded = true;
+  trackBackground(job: BashJob, cause: BashBackgroundCause = "explicit"): LocalShellTaskState {
     this.foreground.delete(job.taskId);
     const state: LocalShellTaskState = {
       ...createTaskStateBase(job.taskId, "local_bash", job.description, job.toolUseId),
@@ -81,6 +79,7 @@ export class LocalShellTasks implements TaskImplementation {
     };
     this.jobs.set(state.id, job);
     this.manager.registerTask(state);
+    job.markBackgrounded(cause);
     this.startStallWatchdog(job, state);
     void job.done.then((settlement) => this.finishJob(job, settlement));
     return state;
@@ -118,11 +117,22 @@ export class LocalShellTasks implements TaskImplementation {
     if (this.jobs.get(job.taskId) !== job) return;
     this.jobs.delete(job.taskId);
     this.stopStallWatchdog(job.taskId);
-    this.manager.settleTask<LocalShellTaskState>(job.taskId, {
+    const patch = {
       status: settlement.status,
       endTime: Date.now(),
       exitCode: settlement.exitCode,
       error: settlement.failure,
+      ...(settlement.interpretation !== undefined
+        ? { exitCodeInterpretation: settlement.interpretation }
+        : {}),
+    };
+    // One microtask delay lets a foreground tool call that just saw the job
+    // settle claim the result (`reportedByTool`) before the completion
+    // notification fires, mirroring Claude Code's `markTaskNotified` race fix.
+    void Promise.resolve().then(() => {
+      this.manager.settleTask<LocalShellTaskState>(job.taskId, patch, {
+        notify: !job.reportedByTool,
+      });
     });
   }
 

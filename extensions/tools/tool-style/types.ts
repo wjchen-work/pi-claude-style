@@ -54,6 +54,8 @@ export interface ReadArgs {
 export interface ShellArgs {
   command?: string;
   timeout?: number;
+  description?: string;
+  run_in_background?: boolean;
 }
 
 export interface EditArgs {

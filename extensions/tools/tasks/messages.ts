@@ -40,12 +40,16 @@ export function completionSummary(
   description: string,
   status: TerminalTaskStatus,
   exitCode: number | null | undefined,
+  interpretation?: string,
 ): string {
   const subject = `${label} "${description}"`;
   const hasCode = exitCode !== null && exitCode !== undefined;
   switch (status) {
-    case "completed":
-      return hasCode ? `${subject} completed (exit code ${exitCode})` : `${subject} completed`;
+    case "completed": {
+      if (!hasCode) return `${subject} completed`;
+      const meaning = interpretation ? `: ${interpretation}` : "";
+      return `${subject} completed (exit code ${exitCode}${meaning})`;
+    }
     case "failed":
       return hasCode ? `${subject} failed with exit code ${exitCode}` : `${subject} failed`;
     case "killed":

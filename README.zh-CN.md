@@ -32,7 +32,12 @@
   `Wrote 10 lines to foo.ts`、`Found 3 files`、`(No output)`）、彩色 diff，
   折叠输出时以暗色 `… +N lines (ctrl+e to expand)` 提示展开。读取 `SKILL.md` 时
   按 Claude Code 的 Skill 工具样式显示 `● Skill(名称)` 和
-  `  ⎿  Successfully loaded skill`（执行中显示 `Initializing…`）。MCP 工具显示为
+  `  ⎿  Successfully loaded skill`（执行中显示 `Initializing…`）。Bash 调用折叠时
+  优先显示模型给出的 `description` 或命令首行 `# 注释`（展开显示完整命令），
+  `sed -i` 编辑按 `Update(路径)` 显示；空输出区分 `Done`、`(No output)` 与退出码
+  语义（如 `No matches found`），图片输出显示
+  `[Image data detected and sent to the model]`，read/search/list 命令折叠为一行摘要
+  （`Read 42 lines`、`Searched 12 lines`、`Listed 8 entries`）。MCP 工具显示为
   `server/tool`；`codemode` 显示脚本预览、嵌套工具调用（折叠时也列出最近几次调用，
   嵌套 `read` 读取 `SKILL.md` 时显示为 `Skill(名称)` 并追加
   `Successfully loaded skill`）与耗时摘要；通用工具以 `key: value` 摘要参数。
@@ -41,12 +46,18 @@
   （任务 ID、状态持久化与分支重建、完成/停滞通知、等待与停止）和按类型接入的任务实现
   （`TaskImplementation`），目前内置 `local_bash` 任务类型：替换内置 `bash` 工具，支持
   `run_in_background` 与 `description` 参数，后台命令立即返回任务 ID 和输出文件路径，
-  完成时以纯文本消息通知模型。新增通用 `TaskOutput`（读取任意后台任务输出，可选阻塞
+  完成时以纯文本消息通知模型。`bash` 工具沿用 Claude Code 的命令语义：
+  `grep`/`rg`、`diff`、`find`、`test` 的退出码 1 不算错误并在 details 中给出解释，
+  成功且本应无输出的命令标记为 `Done`，data-URI 图片输出作为图片内容块返回，
+  前导 `sleep N`（N ≥ 2）会被拒绝并提示使用后台运行，后台结果文案区分显式后台、
+  超时转入后台与用户手动转入后台。新增通用 `TaskOutput`（读取任意后台任务输出，可选阻塞
   等待完成）、`TaskStop`（终止后台任务；兼容已弃用的 `shell_id` 参数）与 `/tasks`
   （别名 `/bashes`，列出并管理任务）命令。
   运行中的命令遵循 Pi 的生命周期：前台命令超时后转入后台继续运行，
   而中断工具调用（Esc 或 steering）会停止命令并杀掉其进程树；
   `Ctrl+Shift+B` 可把运行中的前台命令转入后台（通过 pi 注册快捷键，运行 2 秒后显示提示）。
+  流式进度每 500ms 更新一次并携带已运行时间与超时；命令在转入后台的瞬间结束时
+  由工具调用直接返回结果并抑制重复的完成通知。
   进程树只会被 `TaskStop`、`/tasks stop` 或会话关闭（`quit`、`new`、`resume`、`fork`、
   `reload`）终止；任务属于当前会话，状态从当前会话分支重建。
   后台命令超过 45 秒无输出且尾部疑似交互式提示时会发送停滞提醒；模型可见输出遵循 Pi
@@ -162,7 +173,7 @@ npm run lint:fix   # eslint . --fix
     │   ├── ask-user-question/  # AskUserQuestion 工具、交互对话框与结果渲染
     │   ├── todo-write/         # TodoWrite 工具、分支状态、任务列表渲染与编辑器上方小组件
     │   ├── tasks/    # 后台任务框架 + local_bash（bash / TaskOutput / TaskStop）
-    │   │   └── local-shell/  # bash 工具与 shell 进程任务
+    │   │   └── local-shell/  # bash 工具、shell 进程任务、命令语义/分类与图片输出
     │   └── tool-style/  # Claude Code 风格工具调用/结果渲染
     │       ├── renderers/  # 按工具归类的渲染器（内置工具 / codemode / 通用）
     │       └── ...         # 类型、组件、文本/路径/缓存与公共渲染工具

@@ -151,22 +151,27 @@ export class TaskManager {
   /**
    * Transition a running task to a terminal state. Owns the `notified` flag,
    * persistence, waiter wake-up and the one completion notification.
+   * `options.notify: false` settles silently when the caller already reported
+   * the result to the model (e.g. a command that finished while it was being
+   * backgrounded).
    */
   settleTask<T extends TaskStateBase>(
     taskId: string,
     patch: Partial<T> & { status: TerminalTaskStatus },
+    options: { notify?: boolean } = {},
   ): T | undefined {
     const previous = this.states.get(taskId);
     if (!previous) return undefined;
     if (isTerminalTaskStatus(previous.status)) return previous as T;
 
     this.liveTaskIds.delete(taskId);
-    const shouldNotify = !previous.notified && !this.detached && !this.closing;
+    const shouldNotify =
+      options.notify !== false && !previous.notified && !this.detached && !this.closing;
     const next = {
       ...previous,
       ...patch,
       endTime: patch.endTime ?? Date.now(),
-      notified: previous.notified || shouldNotify || this.closing,
+      notified: previous.notified || shouldNotify || options.notify === false || this.closing,
     } as T;
     this.states.set(taskId, next);
     if (!this.detached) this.persist(next);
@@ -341,7 +346,13 @@ export class TaskManager {
       kind: "completion",
       taskId: state.id,
       taskType: state.type,
-      summary: completionSummary(label, state.description, status, state.exitCode),
+      summary: completionSummary(
+        label,
+        state.description,
+        status,
+        state.exitCode,
+        state.exitCodeInterpretation,
+      ),
       description: state.description,
       command: state.command,
       status,

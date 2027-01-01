@@ -46,3 +46,18 @@ export function truncationNotice(
 export function appendStatus(text: string, status: string): string {
   return `${text ? `${text}\n\n` : ""}${status}`;
 }
+
+/**
+ * Strip leading and trailing lines that contain only whitespace, preserving
+ * whitespace inside content lines (Claude Code's `stripEmptyLines`). Keeps
+ * outputs that are only newlines from looking like non-empty output.
+ */
+export function stripEmptyLines(content: string): string {
+  const lines = content.split("\n");
+  let start = 0;
+  while (start < lines.length && lines[start]!.trim() === "") start++;
+  let end = lines.length - 1;
+  while (end >= start && lines[end]!.trim() === "") end--;
+  if (start > end) return "";
+  return lines.slice(start, end + 1).join("\n");
+}
