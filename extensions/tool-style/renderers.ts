@@ -215,7 +215,13 @@ export function createShellRenderers(toolName: string) {
           return component;
         }
         const tail = output.split("\n").slice(-COLLAPSED_OUTPUT_LINES);
-        component.setLines(outputLines(tail.join("\n"), theme), gutter);
+        component.setLines(
+          outputLines(tail.join("\n"), theme),
+          gutter,
+          options.expanded
+            ? undefined
+            : collapseSpec(theme, 0, 0, COLLAPSED_OUTPUT_LINES, "line"),
+        );
         return component;
       }
 

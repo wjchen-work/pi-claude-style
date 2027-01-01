@@ -361,6 +361,9 @@ export const codemodeRenderers = {
           ...nestedCallLines(calls, options, theme, parsedFor, context.cwd),
         ],
         gutter,
+        options.expanded
+          ? undefined
+          : collapseSpec(theme, 1, 0, CALL_PREVIEW_COUNT, "line"),
       );
       return component;
     }
