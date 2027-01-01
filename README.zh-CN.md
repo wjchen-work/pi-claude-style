@@ -123,7 +123,7 @@ npm run lint:fix   # eslint . --fix
 .
 ├── index.ts          # 扩展入口（registerTool / registerCommand / pi.on）
 ├── themes/           # Claude Code pi 主题（dark / light / *-ansi）
-└── src/              # 功能实现（按需添加）
+└── extensions/       # 功能实现（按需添加）
     ├── markdown.ts   # 共享 Markdown 转换器分发
     ├── thinking.ts   # Claude Code 风格思考内容展示
     ├── user-style.ts # Claude Code 风格用户消息展示

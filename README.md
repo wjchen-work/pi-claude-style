@@ -120,7 +120,7 @@ npm run lint:fix   # eslint . --fix
 .
 ├── index.ts          # extension entry point (registerTool / registerCommand / pi.on)
 ├── themes/           # Claude Code pi themes (dark / light / *-ansi)
-└── src/              # feature implementation (add as needed)
+└── extensions/       # feature implementation (add as needed)
     ├── markdown.ts    # shared Markdown transformer dispatch
     ├── thinking.ts   # Claude Code style thinking display
     ├── user-style.ts # Claude Code style user message display
