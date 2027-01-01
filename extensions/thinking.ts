@@ -139,10 +139,20 @@ let hideTimer: ReturnType<typeof setTimeout> | null = null;
 /** Latest extension context, used to refresh components from the timer. */
 let latestContext: ExtensionContext | null = null;
 
+/** One-shot refresh after `/reload`, once pi has finished reloading keybindings. */
+let labelRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
 function clearHideTimer(): void {
   if (hideTimer !== null) {
     clearTimeout(hideTimer);
     hideTimer = null;
+  }
+}
+
+function clearLabelRefreshTimer(): void {
+  if (labelRefreshTimer !== null) {
+    clearTimeout(labelRefreshTimer);
+    labelRefreshTimer = null;
   }
 }
 
@@ -277,6 +287,23 @@ function applyHiddenThinkingLabel(ctx: ExtensionContext): void {
 }
 
 /**
+ * Refresh the label after `/reload`: interactive mode reloads keybindings after
+ * `session_start`, so reading the toggle key inside `session_start` still sees
+ * the previous binding. Defer one macrotask so the refreshed keybindings win.
+ */
+function scheduleHiddenLabelRefresh(ctx: ExtensionContext): void {
+  clearLabelRefreshTimer();
+  labelRefreshTimer = setTimeout(() => {
+    labelRefreshTimer = null;
+    try {
+      applyHiddenThinkingLabel(ctx);
+    } catch {
+      // Session replaced during the tick, or no interactive UI.
+    }
+  }, 0);
+}
+
+/**
  * pi renders hidden thinking blocks as one shared label and skips the
  * Markdown transformer when `hideThinkingBlock` is enabled. Force the
  * Markdown path while updating content so this extension controls thinking
@@ -287,12 +314,21 @@ interface ThinkingMessageComponent {
   updateContent?: (message: unknown, isStreaming?: boolean) => void;
 }
 
-let thinkingComponentPatched = false;
+/**
+ * Cross-reload marker for the prototype patch.
+ *
+ * Extension modules are re-imported on `/reload`, so a module-scoped boolean
+ * resets while the host's `AssistantMessageComponent.prototype` keeps the
+ * previous patched function. Marking the wrapper itself with a process-wide
+ * symbol makes repeated loads idempotent instead of nesting wrappers.
+ */
+const THINKING_PATCH_MARKER = Symbol.for("pi-claude-style.thinking-component-patch");
+
+function isThinkingUpdateContentPatched(fn: unknown): boolean {
+  return Boolean((fn as Record<symbol, unknown> | undefined)?.[THINKING_PATCH_MARKER]);
+}
 
 function ensureThinkingComponentUsesTransformer(): void {
-  if (thinkingComponentPatched) {
-    return;
-  }
   const ctor = (piCodingAgent as { AssistantMessageComponent?: unknown }).AssistantMessageComponent as
     | { prototype?: ThinkingMessageComponent }
     | undefined;
@@ -301,8 +337,11 @@ function ensureThinkingComponentUsesTransformer(): void {
   if (!proto || typeof original !== "function") {
     return;
   }
+  if (isThinkingUpdateContentPatched(original)) {
+    return;
+  }
 
-  proto.updateContent = function patchedUpdateContent(
+  const patched = function patchedUpdateContent(
     this: ThinkingMessageComponent,
     message: unknown,
     isStreaming?: boolean,
@@ -317,16 +356,27 @@ function ensureThinkingComponentUsesTransformer(): void {
       this.hideThinkingBlock = hidden;
     }
   };
-  thinkingComponentPatched = true;
+  (patched as unknown as Record<symbol, unknown>)[THINKING_PATCH_MARKER] = true;
+  proto.updateContent = patched;
 }
 
 export function registerThinkingDisplay(pi: ExtensionAPI): void {
   ensureThinkingComponentUsesTransformer();
 
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", async (event, ctx) => {
     latestContext = ctx;
     hideVisibleThinking(ctx);
     applyHiddenThinkingLabel(ctx);
+    if (event.reason === "reload") {
+      scheduleHiddenLabelRefresh(ctx);
+    }
+  });
+
+  pi.on("session_shutdown", () => {
+    clearHideTimer();
+    clearLabelRefreshTimer();
+    latestContext = null;
+    visibleThinkingMarkdown = null;
   });
 
   pi.on("session_tree", async (_event, ctx) => {
