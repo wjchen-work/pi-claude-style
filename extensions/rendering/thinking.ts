@@ -10,10 +10,11 @@
  *   five terminal rows, wrapping long lines at the current viewport width.
  * - Once the assistant message containing the thinking run ends, the block
  *   stays visible for 30 seconds, then hides.
- * - The same rules apply whether pi's `hideThinkingBlock` setting is on or
- *   off: `AssistantMessageComponent` is wrapped so thinking Markdown always
- *   goes through this extension's transformer instead of pi's shared hidden
- *   label.
+ * - pi's `hideThinkingBlock` setting (`Ctrl+T`) switches the run between the
+ *   expanded content and pi's collapsed placeholder label. Both forms follow
+ *   the same latest-run / 30 second rules, so `AssistantMessageComponent` is
+ *   wrapped to always route thinking through this extension's transformer
+ *   and only remember whether the placeholder was requested.
  */
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -129,6 +130,9 @@ function startsNewThinkingRun(content: readonly unknown[]): boolean {
  */
 let visibleThinkingMarkdown: string | null = null;
 
+/** Whether pi's `hideThinkingBlock` setting asks for the placeholder label. */
+let thinkingCollapsed = false;
+
 /** Timer that hides the finished thinking run after the 30 second linger. */
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -221,21 +225,25 @@ function isVisibleThinkingMarkdown(markdown: string): boolean {
  */
 let cachedInput: string | null = null;
 let cachedVisible: string | null = null;
+let cachedCollapsedLabel: string | null = null;
 let cachedWidth = -1;
 let cachedOutput = "";
 
 export function formatThinkingMarkdown(markdown: string, availableWidth: number): string {
+  const collapsedLabel = thinkingCollapsed ? getHiddenThinkingLabel() : "";
   // The same Markdown is transformed on every render; memoize the last result.
   if (
     markdown === cachedInput &&
     visibleThinkingMarkdown === cachedVisible &&
+    collapsedLabel === cachedCollapsedLabel &&
     availableWidth === cachedWidth
   ) {
     return cachedOutput;
   }
-  const output = renderThinkingMarkdown(markdown, availableWidth);
+  const output = renderThinkingMarkdown(markdown, availableWidth, collapsedLabel);
   cachedInput = markdown;
   cachedVisible = visibleThinkingMarkdown;
+  cachedCollapsedLabel = collapsedLabel;
   cachedWidth = availableWidth;
   cachedOutput = output;
   return output;
@@ -259,13 +267,23 @@ function tailRows(markdown: string, availableWidth: number): string[] {
   return rows.slice(-MAX_THINKING_ROWS);
 }
 
-function renderThinkingMarkdown(markdown: string, availableWidth: number): string {
+function renderThinkingMarkdown(
+  markdown: string,
+  availableWidth: number,
+  collapsedLabel: string,
+): string {
   if (!markdown.trim()) {
     return markdown;
   }
 
   if (!isVisibleThinkingMarkdown(markdown)) {
     return "";
+  }
+
+  // With pi's toggle on, show the same placeholder that pi would render, but
+  // only for the run this extension currently keeps visible.
+  if (collapsedLabel) {
+    return collapsedLabel;
   }
 
   const rows = tailRows(markdown, availableWidth);
@@ -300,13 +318,15 @@ function scheduleHiddenLabelRefresh(ctx: ExtensionContext): void {
 }
 
 /**
- * pi renders hidden thinking blocks as one shared label and skips the
- * Markdown transformer when `hideThinkingBlock` is enabled. Force the
- * Markdown path while updating content so this extension controls thinking
- * visibility for both settings.
+ * pi skips the Markdown transformer when `hideThinkingBlock` is enabled and
+ * renders every run as a plain label instead. Force the Markdown path while
+ * updating content and remember the setting, so the transformer can render
+ * either the placeholder or the expanded content under this extension's
+ * latest-run / linger rules.
  */
 interface ThinkingMessageComponent {
   hideThinkingBlock?: boolean;
+  thinkingVisibilityOverrides?: Map<number, boolean>;
   updateContent?: (message: unknown, isStreaming?: boolean) => void;
 }
 
@@ -342,7 +362,11 @@ function ensureThinkingComponentUsesTransformer(): void {
     message: unknown,
     isStreaming?: boolean,
   ): void {
-    const hidden = this.hideThinkingBlock;
+    const hidden = Boolean(this.hideThinkingBlock);
+    thinkingCollapsed = hidden;
+    // Per-run click overrides would render pi's label for stale runs, bypassing
+    // the latest-run / linger rules, so drop them on every content update.
+    this.thinkingVisibilityOverrides?.clear();
     if (hidden) {
       this.hideThinkingBlock = false;
     }
@@ -373,6 +397,7 @@ export function registerThinkingDisplay(pi: ExtensionAPI): void {
     clearLabelRefreshTimer();
     latestContext = null;
     visibleThinkingMarkdown = null;
+    thinkingCollapsed = false;
   });
 
   pi.on("session_tree", async (_event, ctx) => {

@@ -13,8 +13,9 @@ Claude Code style behaviors to pi.
   shown; it renders a `∴ Thinking…` header with the content indented by two
   spaces, rolling to the last five lines so long thinking chains stay compact.
   After the assistant message ends the thinking block lingers for 30 seconds,
-  then hides. These rules apply whether pi's `hideThinkingBlock` setting
-  (`Ctrl+T`) is on or off.
+  then hides. pi's `hideThinkingBlock` setting (`Ctrl+T`) switches that run
+  between the expanded content and the collapsed placeholder label; both
+  forms follow the same latest-run and 30 second rules.
 - **Claude Code style tool display** — every tool row renders without pi's
   background-colored shell: built-in tools (`read`, `bash`, `powershell`,
   `edit`, `write`, `grep`, `find`, `ls`), `codemode`, MCP tools, pi's tool
