@@ -33,6 +33,23 @@ Claude Code style behaviors to pi.
   `Successfully loaded skill`), and the timing summary, and generic tools show
   `key: value` argument summaries. Tools from other extensions that draw
   themselves keep their own renderers.
+- **Claude Code style background bash tasks** — replaces the built-in `bash`
+  tool with `run_in_background` and `description` parameters: background
+  commands return a task ID and output file path immediately and notify the
+  model with a `<task_notification>` message when they finish. Adds
+  `bash_output` (read output and optionally wait for completion), `bash_kill`
+  (stop a task's process tree) and `/tasks` (alias `/bashes`) to list and
+  manage tasks. Running commands are never killed automatically: foreground
+  commands that time out or are interrupted move to the background and keep
+  running, and `Ctrl+B` moves a foreground command to the background after 2s
+  (keeping its normal editor behavior when nothing is running). Only
+  `bash_kill` or `/tasks stop` stops a process tree. Background commands that
+  produce no output for 45s with a prompt-like tail trigger a stall
+  notification; outputs over 30,000 characters return a Claude Code style
+  `<persisted-output>` preview (first 2KB) with the full output path, and the
+  log file caps at 5GB by dropping further output instead of killing the
+  process. Task state is persisted in session entries so unfinished tasks are
+  marked interrupted on resume (running processes are not killed).
 - **Claude Code style `/btw` side questions** — `/btw <question>` asks a
   quick side question about the current conversation on the active model
   without interrupting the main agent or adding anything to the transcript.

@@ -37,6 +37,16 @@
   嵌套 `read` 读取 `SKILL.md` 时显示为 `Skill(名称)` 并追加
   `Successfully loaded skill`）与耗时摘要；通用工具以 `key: value` 摘要参数。
   其他扩展自带渲染器的工具保持其原有样式。
+- **Claude Code 风格后台 Bash 任务** —— 替换内置 `bash` 工具，支持
+  `run_in_background` 与 `description` 参数：后台命令立即返回任务 ID 和输出文件路径，
+  完成时以 `<task_notification>` 消息通知模型。新增 `bash_output`（读取输出，可选阻塞
+  等待完成）、`bash_kill`（终止进程树）与 `/tasks`（别名 `/bashes`，列出并管理任务）命令。
+  运行中的进程不会自动被杀死：前台命令超时或被中断时转入后台继续运行，
+  前台命令运行超过 2 秒后可按 `Ctrl+B` 转入后台（无前台任务时 `Ctrl+B` 保持原编辑器行为）；
+  只有 `bash_kill` 或 `/tasks stop` 会终止进程树。后台命令超过 45 秒无输出且尾部疑似交互式
+  提示时会发送停滞提醒；超过 30,000 字符的输出以 Claude Code 风格 `<persisted-output>`
+  预览（前 2KB）加完整输出路径返回，输出文件上限 5GB（超出后停止落盘而不杀进程）。
+  任务状态写入会话条目，恢复会话时未完成的任务标记为中断（不会杀死仍在运行的进程）。
 - **Claude Code 风格 `/btw` 侧边提问** —— 通过 `/btw <问题>` 在当前对话基础上
   向当前模型提出一个快速问题，不打断主对话，也不会写入对话记录。答案显示在
   编辑器上方：`/btw <问题>` 标题、加载时的旋转动画与 `Answering...`、Markdown
