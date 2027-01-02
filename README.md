@@ -127,7 +127,9 @@ Claude Code style behaviors to pi.
   directory) and Windows UNC path detection come from Claude Code's bash
   validators and are shown in the confirmation dialog (forcing confirmation
   even in `accept-edits`). Non-preapproved `WebFetch` domains are confirmed
-  once per session; `read-only` mode allows the read-only `WebFetch` tool.
+  once per session; an approved shell command is remembered for the rest of the
+  session, so the exact same command (trimmed) is not asked again. `read-only`
+  mode allows the read-only `WebFetch` tool.
   Use `/permissions` to show or change the mode (`/permissions ask`,
   `read-only`, `accept-edits`, `bypass`); the mode is persisted on the active
   session branch and shown in the footer when not `ask`. Non-interactive

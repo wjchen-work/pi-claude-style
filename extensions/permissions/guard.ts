@@ -38,7 +38,8 @@ function formatConfirmationMessage(
   if (classification.warnings.length > 0) {
     lines.push("", ...classification.warnings);
   }
-  lines.push("", "Run /permissions to change mode.");
+  lines.push("", "Approving remembers this exact command for the rest of this session.");
+  lines.push("Run /permissions to change mode.");
   return lines.join("\n");
 }
 
@@ -47,6 +48,7 @@ async function confirmShellCommand(
   classification: ShellClassification,
   mode: PermissionMode,
   ctx: ExtensionContext,
+  runtime: PermissionRuntime,
 ): Promise<ToolCallEventResult | undefined> {
   if (!canConfirm(ctx)) {
     // `ask` is the default mode: without a dialog UI fall back to pi's default
@@ -69,7 +71,10 @@ async function confirmShellCommand(
     if (mode === "ask") return undefined;
     return { block: true, reason: `Permission confirmation failed to open in "${mode}" mode; command blocked.` };
   }
-  if (allowed) return undefined;
+  if (allowed) {
+    runtime.approvedCommands.add(command.trim());
+    return undefined;
+  }
   return { block: true, reason: BLOCKED_BY_DECLINE };
 }
 
@@ -106,7 +111,8 @@ async function guardShellCommand(
   }
 
   if (!needsConfirmation) return undefined;
-  return confirmShellCommand(command, classification, mode, ctx);
+  if (runtime.approvedCommands.has(command.trim())) return undefined;
+  return confirmShellCommand(command, classification, mode, ctx, runtime);
 }
 
 function isPreapprovedUrl(url: string): boolean {

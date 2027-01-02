@@ -100,7 +100,8 @@
   危险删除路径检查（根目录、家目录、根目录一级子目录、盘符根）、写入路径检查
   （git 内部路径、凭据路径、工作目录之外）与 Windows UNC 路径检测均取自 Claude Code 的
   Bash 校验器，在确认对话框中展示（即使在 `accept-edits` 下也会要求确认）。
-  非预批准域名的 `WebFetch` 每会话确认一次；`read-only` 模式允许只读的 `WebFetch`。
+  非预批准域名的 `WebFetch` 每会话确认一次；shell 命令在会话内确认一次后，相同命令
+  （去除首尾空白后完全一致）不再重复询问；`read-only` 模式允许只读的 `WebFetch`。
   使用 `/permissions` 查看或切换模式（`/permissions ask`、`read-only`、`accept-edits`、
   `bypass`）；模式持久化在当前会话分支上并在非 `ask` 时显示于状态栏。print/JSON 等
   非交互模式下 `ask` 保持 pi 默认行为，显式限制模式在无法弹窗时失败关闭。

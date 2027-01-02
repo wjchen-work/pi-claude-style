@@ -87,6 +87,8 @@ export interface PermissionRuntime {
   store: PermissionStore;
   /** Non-preapproved WebFetch hosts approved during this session. */
   approvedFetchHosts: Set<string>;
+  /** Exact shell commands approved during this session, keyed by trimmed command text. */
+  approvedCommands: Set<string>;
   /** Set the mode, persist it to the session and update the footer status. */
   setMode(mode: PermissionMode, ctx: ExtensionContext): void;
 }
@@ -99,6 +101,7 @@ export function getPermissionRuntime(pi: ExtensionAPI): PermissionRuntime {
     runtime = {
       store,
       approvedFetchHosts: new Set(),
+      approvedCommands: new Set(),
       setMode(mode, ctx) {
         store.setMode(mode);
         try {
